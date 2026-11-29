@@ -248,3 +248,9 @@ events/*
 !events/event.json.example
 static/local/*
 env.json
+
+# Claude Code / Harness (share only project settings)
+.claude/*
+!.claude/settings.json
+.harness-worktrees/
+.claude-plugin/

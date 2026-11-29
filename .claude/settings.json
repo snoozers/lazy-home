@@ -1,0 +1,19 @@
+{
+  "enabledPlugins": {
+    "harness@claude-code-harness-marketplace": true
+  },
+  "permissions": {
+    "deny": [
+      "Bash(sudo:*)",
+      "Read(./env.json)",
+      "Read(./.env)",
+      "Read(./samconfig.toml)"
+    ],
+    "ask": [
+      "Bash(rm -r:*)",
+      "Bash(git push --force:*)",
+      "Bash(sam deploy:*)",
+      "Bash(aws s3 rm:*)"
+    ]
+  }
+}
