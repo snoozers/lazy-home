@@ -252,5 +252,6 @@ env.json
 # Claude Code / Harness (share only project settings)
 .claude/*
 !.claude/settings.json
+!.claude/rules/
 .harness-worktrees/
 .claude-plugin/
