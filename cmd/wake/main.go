@@ -2,4 +2,41 @@
 // 仕様は docs/requirements.md「7. 起床 API（A-2）の仕様」。実装は Plans.md のタスク 1.4 で行う。
 package main
 
-func main() {}
+import (
+	"context"
+	"log/slog"
+	"os"
+
+	"github.com/aws/aws-lambda-go/lambda"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+
+	"github.com/snoozers/lazy-home/internal/config"
+	"github.com/snoozers/lazy-home/internal/line"
+	"github.com/snoozers/lazy-home/internal/switchbot"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	awsCfg, err := awsconfig.LoadDefaultConfig(context.Background())
+	if err != nil {
+		logger.Error("wake: AWS 設定の初期化に失敗しました", "error", err.Error())
+		os.Exit(1)
+	}
+
+	loader := config.NewSSMLoader(ssm.NewFromConfig(awsCfg))
+
+	handler := NewHandler(
+		loader,
+		func(cfg config.Config) SceneExecutor {
+			return switchbot.NewClient(cfg.SwitchBotToken, cfg.SwitchBotSecret)
+		},
+		func(cfg config.Config) Notifier {
+			return line.NewClient(cfg.LineChannelAccessToken)
+		},
+		logger,
+	)
+
+	lambda.Start(handler.Handle)
+}
