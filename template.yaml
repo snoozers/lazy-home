@@ -1,0 +1,54 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  lazy-home 起床 API（POST /wake）。AwakeSync のアラームから呼ばれ、SwitchBot のシーンでカーテンを開ける。
+  仕様は docs/requirements.md「7. 起床 API（A-2）の仕様」。秘密は SSM Parameter Store（/lazy-home/*）に置き、このテンプレートには書かない。
+
+Resources:
+  # 呼び出し制限: 合言葉の総当たりと費用の暴走を防ぐため、毎秒1回・バースト5回に絞る（仕様 7.1）。
+  WakeHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 1
+        ThrottlingBurstLimit: 5
+
+  WakeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/lazy-home-wake
+      RetentionInDays: 7
+
+  WakeFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: go1.x
+    Properties:
+      FunctionName: lazy-home-wake
+      CodeUri: cmd/wake/
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures:
+        - arm64
+      MemorySize: 128
+      # SwitchBot と LINE のクライアントはそれぞれ 10 秒で打ち切る。両方を待てるよう、HTTP API の上限（30 秒）より短い範囲で長めに取る。
+      Timeout: 25
+      LoggingConfig:
+        LogGroup: !Ref WakeLogGroup
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameters
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/*
+      Events:
+        Wake:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WakeHttpApi
+            Method: POST
+            Path: /wake
+
+Outputs:
+  WakeUrl:
+    Description: AwakeSync の Rest-API 自動化に設定する URL
+    Value: !Sub https://${WakeHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/wake
