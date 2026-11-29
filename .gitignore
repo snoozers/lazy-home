@@ -258,3 +258,6 @@ env.json
 
 # JetBrains IDE
 .idea/
+
+# Task management (local only)
+Plans.md
