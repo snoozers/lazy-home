@@ -40,7 +40,8 @@ Resources:
     Properties:
       # このロールが変更できるのは ${AppStackName}-WakeFunctionRole-* だけ。名前が重ならないので自分の権限は広げられない。
       RoleName: github-actions-lazy-home-deploy
-      Description: GitHub Actions（master）から lazy-home のアプリのスタックをデプロイする
+      # IAM の Description は ASCII などの文字しか使えない。
+      Description: Deploys the lazy-home app stack from GitHub Actions (master branch only)
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -110,6 +111,7 @@ Resources:
                 Effect: Allow
                 Action: lambda:*
                 Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppFunctionName}
+              # API Gateway のタグ付けは /tags/* への PUT / DELETE で行う（TagResource という操作は無い）。
               - Sid: WakeHttpApi
                 Effect: Allow
                 Action:
@@ -118,8 +120,6 @@ Resources:
                   - apigateway:PUT
                   - apigateway:PATCH
                   - apigateway:DELETE
-                  - apigateway:TagResource
-                  - apigateway:UntagResource
                 Resource:
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
