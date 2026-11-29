@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -107,7 +108,7 @@ func (c *Client) ExecuteScene(ctx context.Context, sceneID string) error {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("switchbot: request failed: %w", err)
+		return fmt.Errorf("switchbot: request failed: %w", unwrapURLError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -149,6 +150,18 @@ func (c *Client) newExecuteSceneRequest(ctx context.Context, sceneID string) (*h
 	req.Header.Set("sign", sign(c.token, c.secret, t, nonce))
 
 	return req, nil
+}
+
+// unwrapURLError は *url.Error をそのまま使わず、内側のエラーだけを取り出す。
+// *url.Error.Error() はリクエスト URL（シーン ID を含む）を含むため、
+// ログ等にそのまま出すとシーン ID（SecureString で保管する値）が漏れてしまう。
+// errors.Is / errors.As の挙動は内側のエラーを引き継ぐため壊れない。
+func unwrapURLError(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
 }
 
 // defaultNonce は crypto/rand を使って毎回新しい nonce を生成する。

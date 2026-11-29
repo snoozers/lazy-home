@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 
 	"github.com/snoozers/lazy-home/internal/config"
+	"github.com/snoozers/lazy-home/internal/switchbot"
 )
 
 // テスト専用のダミー値。本物の token / secret ではない。
@@ -389,7 +392,7 @@ func TestHandle_NoSecretsInLogs(t *testing.T) {
 	t.Parallel()
 
 	secrets := []string{
-		testWakeToken, testSBToken, testSBSecret, testLineToken, testWrongToken,
+		testWakeToken, testSBToken, testSBSecret, testLineToken, testWrongToken, testSceneID,
 	}
 
 	scenarios := []struct {
@@ -427,5 +430,85 @@ func TestHandle_NoSecretsInLogs(t *testing.T) {
 				t.Errorf("scenario %q: log output contains a secret value: %q", sc.name, logOutput)
 			}
 		}
+	}
+}
+
+// TestHandle_NoSecretsInLogs_RealSwitchBotTransportError は、fake ではなく本物の
+// switchbot.Client を使って通信エラー（502 経路）を発生させ、ログにシーン ID・
+// token・secret が出ないことを確認する。fake の errors.New では
+// *url.Error 由来の実際のエラー形状（URL にシーン ID を含む）を再現できないため、
+// internal/switchbot のエラー整形（unwrapURLError）がハンドラ経由でも機能している
+// ことをこのテストで確かめる。
+func TestHandle_NoSecretsInLogs_RealSwitchBotTransportError(t *testing.T) {
+	t.Parallel()
+
+	// Arrange: サーバを閉じた直後の URL に接続させて通信エラーを発生させる。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	closedURL := server.URL
+	server.Close()
+
+	cfg := testConfig()
+	loader := &fakeLoader{cfg: cfg}
+	notifier := &fakeNotifier{}
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	h := NewHandler(
+		loader,
+		func(cfg config.Config) SceneExecutor {
+			return switchbot.NewClient(cfg.SwitchBotToken, cfg.SwitchBotSecret, switchbot.WithBaseURL(closedURL))
+		},
+		func(config.Config) Notifier { return notifier },
+		logger,
+	)
+
+	// Act
+	resp, err := h.Handle(context.Background(), requestWithHeader("x-lazy-home-token", testWakeToken))
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle() error = %v, want nil", err)
+	}
+	if resp.StatusCode != 502 {
+		t.Fatalf("StatusCode = %d, want 502", resp.StatusCode)
+	}
+
+	logOutput := logBuf.String()
+	for _, secret := range []string{testSceneID, testSBToken, testSBSecret, closedURL} {
+		if strings.Contains(logOutput, secret) {
+			t.Errorf("log output contains a secret/URL value: %q (looked for %q)", logOutput, secret)
+		}
+	}
+}
+
+// TestHandle_ConcurrentCallsLoadConfigOnce は、複数 goroutine から同時に Handle を
+// 呼んでもローダーが 1 回だけ呼ばれることを -race で確認する。
+func TestHandle_ConcurrentCallsLoadConfigOnce(t *testing.T) {
+	t.Parallel()
+
+	// Arrange
+	loader := &fakeLoader{cfg: testConfig()}
+	executor := &fakeSceneExecutor{}
+	notifier := &fakeNotifier{}
+	var logBuf bytes.Buffer
+	h := newTestHandler(loader, executor, notifier, &logBuf)
+
+	const goroutines = 20
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+
+	// Act
+	for i := 0; i < goroutines; i++ {
+		go func() {
+			defer wg.Done()
+			_, _ = h.Handle(context.Background(), requestWithHeader("x-lazy-home-token", testWakeToken))
+		}()
+	}
+	wg.Wait()
+
+	// Assert
+	if loader.callCount() != 1 {
+		t.Errorf("Loader called %d times, want 1（同時呼び出しでも成功した設定は 1 回だけ読み込む）", loader.callCount())
 	}
 }

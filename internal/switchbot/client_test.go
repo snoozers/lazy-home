@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -167,6 +168,14 @@ func TestExecuteScene_TransportError(t *testing.T) {
 	if err == nil {
 		t.Fatal("ExecuteScene() error = nil, want transport error")
 	}
+	// *url.Error.Error() にはリクエスト URL（シーン ID を含む）が含まれるため、
+	// エラー文にそのまま出ていないことを確認する（シーン ID は SecureString）。
+	if strings.Contains(err.Error(), testScene) {
+		t.Errorf("ExecuteScene() error = %q, must not contain sceneID %q", err.Error(), testScene)
+	}
+	if strings.Contains(err.Error(), url) {
+		t.Errorf("ExecuteScene() error = %q, must not contain request URL %q", err.Error(), url)
+	}
 }
 
 func TestExecuteScene_ContextCanceled(t *testing.T) {
@@ -192,6 +201,12 @@ func TestExecuteScene_ContextCanceled(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("ExecuteScene() error = %v, want wrapping context.Canceled", err)
+	}
+	if strings.Contains(err.Error(), testScene) {
+		t.Errorf("ExecuteScene() error = %q, must not contain sceneID %q", err.Error(), testScene)
+	}
+	if strings.Contains(err.Error(), server.URL) {
+		t.Errorf("ExecuteScene() error = %q, must not contain request URL %q", err.Error(), server.URL)
 	}
 }
 

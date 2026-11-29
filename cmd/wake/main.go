@@ -1,5 +1,7 @@
 // Command wake は起床 API（POST /wake）の Lambda ハンドラ。
-// 仕様は docs/requirements.md「7. 起床 API（A-2）の仕様」。実装は Plans.md のタスク 1.4 で行う。
+// 仕様は docs/requirements.md「7. 起床 API（A-2）の仕様」。
+// ロジック本体は handler.go、設定の読み込みは internal/config に置き、
+// main はクライアントやローダーの配線だけを行う。
 package main
 
 import (
