@@ -261,3 +261,9 @@ env.json
 
 # Task management (local only)
 Plans.md
+
+# Harness のローカル状態
+/.harness/
+
+# Go
+coverage.out

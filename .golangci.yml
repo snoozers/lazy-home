@@ -1,0 +1,31 @@
+# golangci-lint v2 の設定。make lint（コンテナ）と CI の両方がこれを使う。
+version: "2"
+
+linters:
+  # standard: errcheck / govet / ineffassign / staticcheck / unused
+  default: standard
+  enable:
+    - bodyclose # HTTP レスポンスの Body の閉じ忘れ
+    - errorlint # %w でのラップ漏れ、errors.Is / As を使わない比較
+    - gosec # セキュリティ上の問題（秘密情報、弱い乱数など）
+    - misspell
+    - noctx # context を渡さない HTTP リクエスト
+    - nolintlint # 理由のない・不要な //nolint
+    - unconvert
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    presets:
+      - common-false-positives
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/snoozers/lazy-home

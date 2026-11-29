@@ -1,0 +1,19 @@
+# 開発用コンテナ。直接使うより make test / make lint / make fmt / make shell 経由で呼ぶ。
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: lazy-home-dev:local
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      # モジュールとビルドのキャッシュを実行のたびに捨てないよう、名前付きボリュームに置く。
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+      - golangci-lint-cache:/root/.cache/golangci-lint
+
+volumes:
+  go-mod-cache:
+  go-build-cache:
+  golangci-lint-cache:
