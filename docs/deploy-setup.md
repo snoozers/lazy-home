@@ -41,6 +41,15 @@
       "Resource": "arn:aws:cloudformation:ap-northeast-1:<ACCOUNT_ID>:stack/lazy-home-bootstrap/*"
     },
     {
+      "Sid": "FailedAppStackCleanup",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:DeleteStack",
+        "cloudformation:DescribeStacks"
+      ],
+      "Resource": "arn:aws:cloudformation:ap-northeast-1:<ACCOUNT_ID>:stack/lazy-home/*"
+    },
+    {
       "Sid": "CloudFormationRead",
       "Effect": "Allow",
       "Action": [
@@ -220,6 +229,16 @@ unset SB_TOKEN SB_SECRET sign
 ## 6. 初回のデプロイ
 
 ロール ARN を登録したあとで、GitHub の Actions タブから `deploy` ワークフローを手動で実行する（`Run workflow`、ブランチは master）。以降は master への push で、Go とテンプレートのファイルが変わったときだけ動く。ジョブの最後に、AwakeSync に設定する URL（`WakeUrl`）が出る。
+
+初回の作成が途中で失敗すると、スタック `lazy-home` は `ROLLBACK_COMPLETE`（中身は空）になり、そのままでは更新できない。原因（権限が足りないなら 2 節のテンプレート）を直してから、空のスタックを削除して再実行する。
+
+```bash
+aws cloudformation delete-stack --region ap-northeast-1 --stack-name lazy-home
+```
+
+```bash
+aws cloudformation wait stack-delete-complete --region ap-northeast-1 --stack-name lazy-home
+```
 
 ## 7. 後片付け
 

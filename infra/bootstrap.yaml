@@ -37,6 +37,12 @@ Resources:
 
   DeployRole:
     Type: AWS::IAM::Role
+    Metadata:
+      cfn-lint:
+        config:
+          ignore_checks:
+            # apigateway:TagResource / UntagResource は実在し、HTTP API の作成時に要求されるが、cfn-lint の一覧に無い。
+            - W3037
     Properties:
       # このロールが変更できるのは ${AppStackName}-WakeFunctionRole-* だけ。名前が重ならないので自分の権限は広げられない。
       RoleName: github-actions-lazy-home-deploy
@@ -111,7 +117,8 @@ Resources:
                 Effect: Allow
                 Action: lambda:*
                 Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppFunctionName}
-              # API Gateway のタグ付けは /tags/* への PUT / DELETE で行う（TagResource という操作は無い）。
+              # SAM は HTTP API とステージに httpapi:createdBy タグを自動で付けるため、作成時に apigateway:TagResource が要る。
+              # cfn-lint はこの操作を知らず W3037 を出すので、DeployRole の Metadata で W3037 だけ無視している。
               - Sid: WakeHttpApi
                 Effect: Allow
                 Action:
@@ -120,6 +127,8 @@ Resources:
                   - apigateway:PUT
                   - apigateway:PATCH
                   - apigateway:DELETE
+                  - apigateway:TagResource
+                  - apigateway:UntagResource
                 Resource:
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
