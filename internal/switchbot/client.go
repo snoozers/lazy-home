@@ -30,12 +30,17 @@ const (
 	nonceByteLength = 16
 )
 
+// httpDoer は *http.Client が満たす最小限のインターフェース。テストでの差し替えに使う。
+type httpDoer interface {
+	Do(req *http.Request) (*http.Response, error)
+}
+
 // Client は SwitchBot API v1.1 を呼び出すクライアント。
 type Client struct {
 	token      string
 	secret     string
 	baseURL    string
-	httpClient *http.Client
+	httpClient httpDoer
 	now        func() time.Time
 	newNonce   func() (string, error)
 }
@@ -48,8 +53,8 @@ func WithBaseURL(baseURL string) Option {
 	return func(c *Client) { c.baseURL = baseURL }
 }
 
-// WithHTTPClient は内部で使う *http.Client を差し替える。
-func WithHTTPClient(httpClient *http.Client) Option {
+// WithHTTPClient は内部で使う HTTP クライアントを差し替える（テスト用）。
+func WithHTTPClient(httpClient httpDoer) Option {
 	return func(c *Client) { c.httpClient = httpClient }
 }
 
