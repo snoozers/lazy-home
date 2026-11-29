@@ -3,147 +3,69 @@
 起床 API は GitHub Actions（`.github/workflows/deploy.yml`）から AWS にデプロイする。GitHub Actions は OIDC で IAM ロールを引き受けるので、長期のアクセスキーは作らない。この手順は Plans.md のタスク 2.3 でユーザーが行う。
 
 - リージョン: `ap-northeast-1`
-- CloudFormation スタック: `lazy-home`（SAM の成果物置き場として `aws-sam-cli-managed-default` スタックも自動で作られる）
+- スタックは 2 つに分ける。
+
+| スタック | テンプレート | デプロイする人 | 中身 |
+|---|---|---|---|
+| `lazy-home-bootstrap` | `infra/bootstrap.yaml` | 人が手元から手動で | GitHub の OIDC プロバイダ、デプロイ用 IAM ロール `github-actions-lazy-home-deploy` とその権限 |
+| `lazy-home` | `template.yaml` | GitHub Actions（master への push） | 起床 API（HTTP API、Lambda、ロググループ）。SAM の成果物置き場として `aws-sam-cli-managed-default` スタックも自動で作られる |
+
+デプロイ用ロールを GitHub Actions からデプロイすると、ロールが自分の権限を広げられてしまう。そのため準備用スタックだけは人が手動でデプロイする。
+
 - 以下の `<ACCOUNT_ID>` は自分の AWS アカウント ID（12 桁）に置き換える。
+- SSM の秘密と GitHub の変数はテンプレートにできない（CloudFormation は SecureString を作れず、秘密をテンプレートに書かないため）。4 節以降で手動で登録する。
 
-## 1. GitHub の OIDC プロバイダを作る
+## 0. 作業する IAM ユーザーに一時的な権限を付ける
 
-アカウントに 1 つあればよい。既にあれば作らない。
+ルートユーザーでは作業しない。作業用の IAM ユーザーに、以下のポリシーをインラインポリシーとして付ける。付ける操作だけは管理者（ほかに管理者の IAM ユーザーがいなければルートユーザー）で行う。作業が終わったら 7 節で外す。
 
-```bash
-aws iam create-open-id-connect-provider \
-  --url https://token.actions.githubusercontent.com \
-  --client-id-list sts.amazonaws.com
-```
-
-コンソールで作る場合は IAM → ID プロバイダ → プロバイダを追加 → OpenID Connect、URL `https://token.actions.githubusercontent.com`、対象者 `sts.amazonaws.com`。
-
-## 2. デプロイ用の IAM ロールを作る
-
-ロール名は `github-actions-lazy-home-deploy` とする。このロールが変更できる IAM ロールは `lazy-home-WakeFunctionRole-*` だけにしてあり、名前が重ならないので自分自身の権限は広げられない。
-
-### 信頼ポリシー（このリポジトリの master からだけ引き受けられる）
-
-`trust-policy.json`:
+`AdministratorAccess` や `IAMFullAccess` は付けない。付けると、作業用ユーザーが自分自身に管理者権限を付けられるようになる。このポリシーで作れるのは、GitHub 用の OIDC プロバイダとデプロイ用ロール、`/lazy-home/*` の SSM パラメータだけ。
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Effect": "Allow",
-      "Principal": {
-        "Federated": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com"
-      },
-      "Action": "sts:AssumeRoleWithWebIdentity",
-      "Condition": {
-        "StringEquals": {
-          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:snoozers/lazy-home:ref:refs/heads/master"
-        }
-      }
-    }
-  ]
-}
-```
-
-- `sub` を `StringEquals` で完全一致にしているので、ほかのブランチ、PR、フォークからは引き受けられない。
-- デプロイのジョブには GitHub の environment を付けない。付けると `sub` が `repo:snoozers/lazy-home:environment:<名前>` に変わり、この条件に合わなくなる。
-
-### 権限ポリシー
-
-`deploy-policy.json`。SAM のデプロイに要る操作を、このスタックが作るリソースに絞っている。
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "CloudFormationStacks",
+      "Sid": "BootstrapStack",
       "Effect": "Allow",
       "Action": [
-        "cloudformation:CreateStack",
-        "cloudformation:UpdateStack",
-        "cloudformation:DescribeStacks",
-        "cloudformation:DescribeStackEvents",
-        "cloudformation:DescribeStackResource",
-        "cloudformation:DescribeStackResources",
-        "cloudformation:ListStackResources",
-        "cloudformation:GetTemplate",
-        "cloudformation:GetTemplateSummary",
         "cloudformation:CreateChangeSet",
         "cloudformation:DescribeChangeSet",
         "cloudformation:ExecuteChangeSet",
         "cloudformation:DeleteChangeSet",
-        "cloudformation:ListChangeSets"
+        "cloudformation:DescribeStacks",
+        "cloudformation:DescribeStackEvents",
+        "cloudformation:DescribeStackResources",
+        "cloudformation:GetTemplate"
       ],
-      "Resource": [
-        "arn:aws:cloudformation:ap-northeast-1:<ACCOUNT_ID>:stack/lazy-home/*",
-        "arn:aws:cloudformation:ap-northeast-1:<ACCOUNT_ID>:stack/aws-sam-cli-managed-default/*"
-      ]
-    },
-    {
-      "Sid": "CloudFormationSamTransform",
-      "Effect": "Allow",
-      "Action": "cloudformation:CreateChangeSet",
-      "Resource": "arn:aws:cloudformation:ap-northeast-1:aws:transform/Serverless-2016-10-31"
+      "Resource": "arn:aws:cloudformation:ap-northeast-1:<ACCOUNT_ID>:stack/lazy-home-bootstrap/*"
     },
     {
       "Sid": "CloudFormationRead",
       "Effect": "Allow",
       "Action": [
-        "cloudformation:ValidateTemplate",
-        "cloudformation:GetTemplateSummary"
+        "cloudformation:GetTemplateSummary",
+        "cloudformation:ValidateTemplate"
       ],
       "Resource": "*"
     },
     {
-      "Sid": "SamArtifactBucket",
+      "Sid": "GitHubOidcProvider",
       "Effect": "Allow",
       "Action": [
-        "s3:CreateBucket",
-        "s3:GetBucket*",
-        "s3:PutBucket*",
-        "s3:GetEncryptionConfiguration",
-        "s3:PutEncryptionConfiguration",
-        "s3:GetLifecycleConfiguration",
-        "s3:PutLifecycleConfiguration",
-        "s3:ListBucket",
-        "s3:GetObject",
-        "s3:PutObject",
-        "s3:PutObjectTagging"
+        "iam:CreateOpenIDConnectProvider",
+        "iam:DeleteOpenIDConnectProvider",
+        "iam:GetOpenIDConnectProvider",
+        "iam:TagOpenIDConnectProvider",
+        "iam:UntagOpenIDConnectProvider",
+        "iam:UpdateOpenIDConnectProviderThumbprint",
+        "iam:AddClientIDToOpenIDConnectProvider",
+        "iam:RemoveClientIDFromOpenIDConnectProvider"
       ],
-      "Resource": [
-        "arn:aws:s3:::aws-sam-cli-managed-default-samclisourcebucket-*",
-        "arn:aws:s3:::aws-sam-cli-managed-default-samclisourcebucket-*/*"
-      ]
+      "Resource": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com"
     },
     {
-      "Sid": "WakeFunction",
-      "Effect": "Allow",
-      "Action": "lambda:*",
-      "Resource": "arn:aws:lambda:ap-northeast-1:<ACCOUNT_ID>:function:lazy-home-wake"
-    },
-    {
-      "Sid": "WakeHttpApi",
-      "Effect": "Allow",
-      "Action": [
-        "apigateway:GET",
-        "apigateway:POST",
-        "apigateway:PUT",
-        "apigateway:PATCH",
-        "apigateway:DELETE",
-        "apigateway:TagResource",
-        "apigateway:UntagResource"
-      ],
-      "Resource": [
-        "arn:aws:apigateway:ap-northeast-1::/apis",
-        "arn:aws:apigateway:ap-northeast-1::/apis/*",
-        "arn:aws:apigateway:ap-northeast-1::/tags/*"
-      ]
-    },
-    {
-      "Sid": "WakeFunctionRole",
+      "Sid": "DeployRole",
       "Effect": "Allow",
       "Action": [
         "iam:CreateRole",
@@ -152,85 +74,85 @@ aws iam create-open-id-connect-provider \
         "iam:UpdateRole",
         "iam:TagRole",
         "iam:UntagRole",
+        "iam:UpdateAssumeRolePolicy",
         "iam:PutRolePolicy",
-        "iam:DeleteRolePolicy",
         "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy",
         "iam:ListRolePolicies",
         "iam:ListAttachedRolePolicies"
       ],
-      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/lazy-home-WakeFunctionRole-*"
+      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/github-actions-lazy-home-deploy"
     },
     {
-      "Sid": "WakeFunctionRoleManagedPolicy",
+      "Sid": "LazyHomeParameters",
       "Effect": "Allow",
       "Action": [
-        "iam:AttachRolePolicy",
-        "iam:DetachRolePolicy"
+        "ssm:PutParameter",
+        "ssm:GetParameter",
+        "ssm:AddTagsToResource"
       ],
-      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/lazy-home-WakeFunctionRole-*",
-      "Condition": {
-        "ArnEquals": {
-          "iam:PolicyARN": "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
-        }
-      }
+      "Resource": "arn:aws:ssm:ap-northeast-1:<ACCOUNT_ID>:parameter/lazy-home/*"
     },
     {
-      "Sid": "PassWakeFunctionRoleToLambda",
-      "Effect": "Allow",
-      "Action": "iam:PassRole",
-      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/lazy-home-WakeFunctionRole-*",
-      "Condition": {
-        "StringEquals": {
-          "iam:PassedToService": "lambda.amazonaws.com"
-        }
-      }
-    },
-    {
-      "Sid": "WakeLogGroup",
+      "Sid": "ConsoleListing",
       "Effect": "Allow",
       "Action": [
-        "logs:CreateLogGroup",
-        "logs:DeleteLogGroup",
-        "logs:PutRetentionPolicy",
-        "logs:DeleteRetentionPolicy",
-        "logs:TagResource",
-        "logs:UntagResource",
-        "logs:ListTagsForResource"
+        "iam:ListOpenIDConnectProviders",
+        "iam:ListRoles",
+        "ssm:DescribeParameters"
       ],
-      "Resource": [
-        "arn:aws:logs:ap-northeast-1:<ACCOUNT_ID>:log-group:/aws/lambda/lazy-home-wake",
-        "arn:aws:logs:ap-northeast-1:<ACCOUNT_ID>:log-group:/aws/lambda/lazy-home-wake:*"
-      ]
-    },
-    {
-      "Sid": "DescribeLogGroups",
-      "Effect": "Allow",
-      "Action": "logs:DescribeLogGroups",
       "Resource": "*"
     }
   ]
 }
 ```
 
-- Lambda 関数のロールへのインラインポリシーの追加（`iam:PutRolePolicy`）は `lazy-home-WakeFunctionRole-*` に限っている。マネージドポリシーは `AWSLambdaBasicExecutionRole` だけ付けられる。
-- 初回のデプロイで `AccessDenied` が出たら、エラーに出ている操作名とリソースをこのポリシーに足す（足りない分だけを、リソースを絞って足す）。
+- SecureString は既定のキー（`aws/ssm`）で暗号化するので、KMS の権限は要らない。
+- `ssm:GetParameter` は、あとで合言葉を AwakeSync に入れるときに値を確かめるためのもの。
 
-### 作成コマンド
+## 1. 手動で作った OIDC プロバイダがあれば削除する
+
+同じ URL（`token.actions.githubusercontent.com`）のプロバイダはアカウントに 1 つしか作れない。手動で作ったものが残っていると、2 節のデプロイが失敗する。まだ何からも参照していなければ削除してよい。
 
 ```bash
-aws iam create-role \
-  --role-name github-actions-lazy-home-deploy \
-  --assume-role-policy-document file://trust-policy.json
+aws iam list-open-id-connect-providers
 ```
 
 ```bash
-aws iam put-role-policy \
-  --role-name github-actions-lazy-home-deploy \
-  --policy-name lazy-home-deploy \
-  --policy-document file://deploy-policy.json
+aws iam delete-open-id-connect-provider \
+  --open-id-connect-provider-arn arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com
 ```
+
+## 2. 準備用スタックをデプロイする
+
+```bash
+aws cloudformation deploy \
+  --region ap-northeast-1 \
+  --stack-name lazy-home-bootstrap \
+  --template-file infra/bootstrap.yaml \
+  --capabilities CAPABILITY_NAMED_IAM
+```
+
+作られるもの（中身は `infra/bootstrap.yaml` が正本）:
+
+- GitHub の OIDC プロバイダ（URL `https://token.actions.githubusercontent.com`、対象者 `sts.amazonaws.com`）
+- デプロイ用 IAM ロール `github-actions-lazy-home-deploy`
+  - 信頼ポリシー: `token.actions.githubusercontent.com:sub` が `repo:snoozers/lazy-home:ref:refs/heads/master` と完全一致（`StringEquals`）のときだけ引き受けられる。ほかのブランチ、PR、フォークからは引き受けられない。デプロイのジョブに GitHub の environment を付けると `sub` が `repo:snoozers/lazy-home:environment:<名前>` に変わって合わなくなるので、付けない。
+  - 権限: アプリのスタック（`lazy-home`）と SAM の成果物バケット、関数 `lazy-home-wake`、HTTP API、ロググループ `/aws/lambda/lazy-home-wake`、関数のロール `lazy-home-WakeFunctionRole-*` の操作に絞っている。関数のロールに付けられるマネージドポリシーは `AWSLambdaBasicExecutionRole` だけで、`iam:PassRole` は Lambda へ渡すときだけ。デプロイ用ロール自身は対象に入らないので、自分の権限は広げられない。
+
+権限を変えるとき（初回のデプロイで `AccessDenied` が出て足りない操作を足すときなど）は、`infra/bootstrap.yaml` を直して同じコマンドを流す。足すのはエラーに出た操作だけにし、リソースを絞る。
 
 ## 3. GitHub にロール ARN を登録する
+
+スタックの出力からロール ARN を取り出す。
+
+```bash
+aws cloudformation describe-stacks \
+  --region ap-northeast-1 \
+  --stack-name lazy-home-bootstrap \
+  --query "Stacks[0].Outputs[?OutputKey=='DeployRoleArn'].OutputValue" \
+  --output text
+```
 
 ARN は秘密ではないので、シークレットではなく Actions の変数に置く。登録するまでデプロイのジョブは動かない（スキップされる）。
 
@@ -297,3 +219,7 @@ unset SB_TOKEN SB_SECRET sign
 ## 6. 初回のデプロイ
 
 ロール ARN を登録したあとで、GitHub の Actions タブから `deploy` ワークフローを手動で実行する（`Run workflow`、ブランチは master）。以降は master への push で、Go とテンプレートのファイルが変わったときだけ動く。ジョブの最後に、AwakeSync に設定する URL（`WakeUrl`）が出る。
+
+## 7. 後片付け
+
+0 節で作業用の IAM ユーザーに付けたポリシーを外す。以降のデプロイは GitHub Actions がデプロイ用ロールで行うので、作業用ユーザーに権限を残しておく必要はない。準備用スタックを更新するとき（2 節）や SSM の値を変えるときだけ、また一時的に付ける。
