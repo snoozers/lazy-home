@@ -4,7 +4,7 @@
 [project]
 name = "lazy-home"
 version = "0.1.0"
-description = "AWS SAM (Python) smart-home automation: LINE / SwitchBot / Sesame / IFTTT / IoT Events"
+description = "Smart-home automation (SwitchBot / Sesame / LINE). Legacy Python system removed; Go rewrite pending requirements."
 
 [agent]
 # default = "security-reviewer"
