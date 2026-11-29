@@ -255,3 +255,6 @@ env.json
 !.claude/rules/
 .harness-worktrees/
 .claude-plugin/
+
+# JetBrains IDE
+.idea/
