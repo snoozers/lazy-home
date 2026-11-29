@@ -1,0 +1,74 @@
+# master への push で、Go・テンプレート関連のファイルが変わったときだけ AWS にデプロイする。
+# AWS へは OIDC で IAM ロールを引き受ける（長期のアクセスキーは使わない）。
+# ロール ARN はリポジトリの Actions 変数 AWS_DEPLOY_ROLE_ARN に置く。未登録の間はジョブを飛ばす。
+# AWS 側で一度だけ行う準備は docs/deploy-setup.md を参照。
+name: deploy
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "cmd/**"
+      - "internal/**"
+      - "go.mod"
+      - "go.sum"
+      - "template.yaml"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# デプロイは途中で止めない。後から来たものは前のものが終わるまで待つ。
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # IAM ロールの信頼ポリシーも master に限定しているが、ワークフロー側でも master 以外では動かさない。
+    if: vars.AWS_DEPLOY_ROLE_ARN != '' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # OIDC のトークンを発行するため
+    env:
+      AWS_REGION: ap-northeast-1
+      STACK_NAME: lazy-home
+      SAM_CLI_TELEMETRY: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+      - run: go test -race ./...
+      - uses: aws-actions/setup-sam@341eee193f458fa5aae5d52c94b0c5cf3a1c5a52 # v3
+        with:
+          use-installer: true
+          # ci.yml の SAM CLI のバージョンと合わせる。
+          version: 1.174.1
+      - run: sam build
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: >-
+          sam deploy
+          --stack-name "$STACK_NAME"
+          --region "$AWS_REGION"
+          --resolve-s3
+          --capabilities CAPABILITY_IAM
+          --no-confirm-changeset
+          --no-fail-on-empty-changeset
+      - name: Show the endpoint
+        run: >-
+          aws cloudformation describe-stacks
+          --stack-name "$STACK_NAME"
+          --query "Stacks[0].Outputs[?OutputKey=='WakeUrl'].OutputValue"
+          --output text
