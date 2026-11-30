@@ -19,7 +19,7 @@
 
 ルートユーザーでは作業しない。作業用の IAM ユーザーに、以下のポリシーをインラインポリシーとして付ける。付ける操作だけは管理者（ほかに管理者の IAM ユーザーがいなければルートユーザー）で行う。作業が終わったら 7 節で外す。
 
-`AdministratorAccess` や `IAMFullAccess` は付けない。付けると、作業用ユーザーが自分自身に管理者権限を付けられるようになる。このポリシーで作れるのは、GitHub 用の OIDC プロバイダとデプロイ用ロール、`/lazy-home/*` の SSM パラメータだけ。
+`AdministratorAccess` や `IAMFullAccess` は付けない。付けると、作業用ユーザーが自分自身に管理者権限を付けられるようになる。このポリシーで作れるのは、GitHub 用の OIDC プロバイダとデプロイ用ロール、関数のロールの権限境界、`/lazy-home/*` の SSM パラメータだけ。
 
 ```json
 {
@@ -92,6 +92,22 @@
       "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/github-actions-lazy-home-deploy"
     },
     {
+      "Sid": "WakeFunctionBoundary",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreatePolicy",
+        "iam:DeletePolicy",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:ListPolicyVersions",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicyVersion",
+        "iam:TagPolicy",
+        "iam:UntagPolicy"
+      ],
+      "Resource": "arn:aws:iam::<ACCOUNT_ID>:policy/lazy-home-wake-function-boundary"
+    },
+    {
       "Sid": "LazyHomeParameters",
       "Effect": "Allow",
       "Action": [
@@ -146,11 +162,18 @@ aws cloudformation deploy \
 作られるもの（中身は `infra/bootstrap.yaml` が正本）:
 
 - GitHub の OIDC プロバイダ（URL `https://token.actions.githubusercontent.com`、対象者 `sts.amazonaws.com`）
+- 関数のロールの権限境界 `lazy-home-wake-function-boundary`（マネージドポリシー）
+  - 関数のロールが持てる権限の上限。許すのは `/lazy-home/*` の `ssm:GetParameters` と、自分のロググループへの書き込みだけ。
+  - `template.yaml` の関数に `PermissionsBoundary` として付ける。デプロイ用ロールからは変更できない。
 - デプロイ用 IAM ロール `github-actions-lazy-home-deploy`
   - 信頼ポリシー: `token.actions.githubusercontent.com:sub` が `repo:snoozers/lazy-home:ref:refs/heads/master` と完全一致（`StringEquals`）のときだけ引き受けられる。ほかのブランチ、PR、フォークからは引き受けられない。デプロイのジョブに GitHub の environment を付けると `sub` が `repo:snoozers/lazy-home:environment:<名前>` に変わって合わなくなるので、付けない。
   - 権限: アプリのスタック（`lazy-home`）と SAM の成果物バケット、関数 `lazy-home-wake`、HTTP API、ロググループ `/aws/lambda/lazy-home-wake`、関数のロール `lazy-home-WakeFunctionRole-*` の操作に絞っている。関数のロールに付けられるマネージドポリシーは `AWSLambdaBasicExecutionRole` だけで、`iam:PassRole` は Lambda へ渡すときだけ。デプロイ用ロール自身は対象に入らないので、自分の権限は広げられない。
+  - 関数のロールを作る・ポリシーを付ける・権限境界を付ける操作は、そのロールに権限境界 `lazy-home-wake-function-boundary` が付いているときだけできる。権限境界を外す操作は持たない。そのため、関数のロールに強い権限を付けて関数のコードを差し替え、アカウントの権限を広げることはできない。
+  - 関数を API Gateway を通さずに動かす操作（直接の実行、関数 URL の作成、API Gateway 以外への実行許可の追加）は明示的に禁止している。
 
 権限を変えるとき（初回のデプロイで `AccessDenied` が出て足りない操作を足すときなど）は、`infra/bootstrap.yaml` を直して同じコマンドを流す。足すのはエラーに出た操作だけにし、リソースを絞る。
+
+`template.yaml` の変更が準備用スタックの変更（新しい権限や権限境界）に依存するときは、**先にこの節で準備用スタックを更新してから**、`template.yaml` の変更を master にマージする。逆にすると、master へのマージで動くデプロイが権限不足で失敗する。
 
 ## 3. GitHub にロール ARN を登録する
 

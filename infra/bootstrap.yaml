@@ -24,6 +24,32 @@ Parameters:
     Description: アプリの Lambda 関数名（template.yaml の FunctionName と合わせる）
 
 Resources:
+  # 関数のロールの権限境界。関数のロールが持てる権限の上限で、ロールにどんなポリシーを付けても、これを超えた操作はできない。
+  # デプロイ用ロールは、この境界が付いたロールにしかポリシーを付けられない（DeployRole の WakeFunctionRole）。
+  # そのため、関数のロールを踏み台にしてアカウントの権限を広げることはできない。
+  # 名前は template.yaml の PermissionsBoundary と合わせる。このポリシーはデプロイ用ロールからは変更できない。
+  WakeFunctionBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: lazy-home-wake-function-boundary
+      Description: Upper limit of permissions for the lazy-home wake function role
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ReadLazyHomeParameters
+            Effect: Allow
+            Action: ssm:GetParameters
+            Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/*
+          - Sid: WriteOwnLogs
+            Effect: Allow
+            Action:
+              - logs:CreateLogGroup
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource:
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppFunctionName}
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppFunctionName}:*
+
   GitHubOidcProvider:
     Type: AWS::IAM::OIDCProvider
     Properties:
@@ -45,6 +71,7 @@ Resources:
             - W3037
     Properties:
       # このロールが変更できるのは ${AppStackName}-WakeFunctionRole-* だけ。名前が重ならないので自分の権限は広げられない。
+      # 関数のロールを踏み台にすることも、権限境界（WakeFunctionBoundary）と Lambda の操作の制限で防ぐ。
       RoleName: github-actions-lazy-home-deploy
       # IAM の Description は ASCII などの文字しか使えない。
       Description: Deploys the lazy-home app stack from GitHub Actions (master branch only)
@@ -117,6 +144,28 @@ Resources:
                 Effect: Allow
                 Action: lambda:*
                 Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppFunctionName}
+              # 関数を API Gateway（合言葉と呼び出し制限）を通さずに動かせる操作は禁止する。
+              # 直接の実行、関数 URL、API Gateway 以外への実行許可の追加が対象。デプロイでは使わない。
+              - Sid: DenyWakeFunctionBypass
+                Effect: Deny
+                Action:
+                  - lambda:InvokeFunction
+                  - lambda:InvokeAsync
+                  - lambda:InvokeFunctionUrl
+                  - lambda:CreateFunctionUrlConfig
+                  - lambda:UpdateFunctionUrlConfig
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppFunctionName}
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppFunctionName}:*
+              - Sid: DenyWakeFunctionPermissionExceptApiGateway
+                Effect: Deny
+                Action: lambda:AddPermission
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppFunctionName}
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppFunctionName}:*
+                Condition:
+                  StringNotEquals:
+                    lambda:Principal: apigateway.amazonaws.com
               # SAM は HTTP API とステージに httpapi:createdBy タグを自動で付けるため、作成時に apigateway:TagResource が要る。
               # cfn-lint はこの操作を知らず W3037 を出すので、DeployRole の Metadata で W3037 だけ無視している。
               - Sid: WakeHttpApi
@@ -133,30 +182,45 @@ Resources:
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
                   - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*
+              # 権限を減らす操作と読み取りは、権限境界の有無を問わない。
               - Sid: WakeFunctionRole
                 Effect: Allow
                 Action:
-                  - iam:CreateRole
                   - iam:DeleteRole
                   - iam:GetRole
                   - iam:UpdateRole
                   - iam:TagRole
                   - iam:UntagRole
-                  - iam:PutRolePolicy
                   - iam:DeleteRolePolicy
                   - iam:GetRolePolicy
                   - iam:ListRolePolicies
                   - iam:ListAttachedRolePolicies
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-WakeFunctionRole-*
-              - Sid: WakeFunctionRoleManagedPolicy
+              # 権限を与える操作は、ロールに権限境界 WakeFunctionBoundary が付いているときだけ許す。
+              # 境界の付け替えも、この境界に付けるときだけ（外す iam:DeleteRolePermissionsBoundary は与えない）。
+              - Sid: WakeFunctionRoleGrantWithinBoundary
                 Effect: Allow
                 Action:
-                  - iam:AttachRolePolicy
-                  - iam:DetachRolePolicy
+                  - iam:CreateRole
+                  - iam:PutRolePolicy
+                  - iam:PutRolePermissionsBoundary
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-WakeFunctionRole-*
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref WakeFunctionBoundary
+              - Sid: WakeFunctionRoleManagedPolicy
+                Effect: Allow
+                Action: iam:AttachRolePolicy
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-WakeFunctionRole-*
                 Condition:
                   ArnEquals:
                     iam:PolicyARN: !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref WakeFunctionBoundary
+              - Sid: WakeFunctionRoleDetachManagedPolicy
+                Effect: Allow
+                Action: iam:DetachRolePolicy
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-WakeFunctionRole-*
               - Sid: PassWakeFunctionRoleToLambda
                 Effect: Allow
                 Action: iam:PassRole
@@ -183,6 +247,9 @@ Resources:
                 Resource: "*"
 
 Outputs:
+  WakeFunctionBoundaryArn:
+    Description: 関数のロールの権限境界（template.yaml の PermissionsBoundary と一致すること）
+    Value: !Ref WakeFunctionBoundary
   DeployRoleArn:
     Description: GitHub の Actions 変数 AWS_DEPLOY_ROLE_ARN に登録する値
     Value: !GetAtt DeployRole.Arn
