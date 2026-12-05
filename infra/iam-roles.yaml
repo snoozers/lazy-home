@@ -207,7 +207,9 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              # ドリフト検出はリソースを変えないが、API 上は書き込み扱いなので明示する。検出の際は下の読み取り権限でリソースを読む。
+              # ドリフト検出はリソースを変えないが、API 上は書き込み扱いなので明示する。
+              # DetectStackDrift は内部で DetectStackResourceDrift を使い、呼び出した側の権限で各リソースを読む。
+              # そのため、下の Sid には cmd/audit が直接呼ばない読み取り権限も含む（3 つのスタックにあるリソースの種類の分）。
               - Sid: StackDrift
                 Effect: Allow
                 Action:
@@ -216,9 +218,6 @@ Resources:
                   - cloudformation:DescribeStackDriftDetectionStatus
                   - cloudformation:DescribeStackResourceDrifts
                   - cloudformation:DescribeStackResource
-                  - cloudformation:DescribeStackResources
-                  - cloudformation:DescribeStacks
-                  - cloudformation:GetTemplate
                 Resource: "*"
               - Sid: ReadIam
                 Effect: Allow
@@ -232,6 +231,7 @@ Resources:
                   - cloudtrail:DescribeTrails
                   - cloudtrail:GetTrailStatus
                 Resource: "*"
+              # GetAnalyzer / ListArchiveRules は、このスタックのアナライザーのドリフト検出で使う。
               - Sid: ReadAccessAnalyzer
                 Effect: Allow
                 Action:
@@ -244,6 +244,7 @@ Resources:
                 Effect: Allow
                 Action: apigateway:GET
                 Resource: "*"
+              # GetPolicy / ListFunctions / ListFunctionUrlConfigs は cmd/audit が使い、残りは関数のドリフト検出で使う。
               # 関数のコードはリポジトリで公開しており、環境変数に秘密を置いていない（秘密は SSM）。
               - Sid: ReadLambdaSettings
                 Effect: Allow
@@ -258,7 +259,7 @@ Resources:
                   - lambda:ListFunctionUrlConfigs
                   - lambda:ListTags
                 Resource: "*"
-              # ロググループの設定だけを読む。ログの中身（GetLogEvents など）は読まない。
+              # アプリのスタックのロググループのドリフト検出で使う。設定だけを読み、ログの中身（GetLogEvents など）は読まない。
               - Sid: ReadLogGroupSettings
                 Effect: Allow
                 Action:

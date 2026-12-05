@@ -28,7 +28,7 @@ const (
 	exitFindings = 1
 	exitSetup    = 2
 
-	// 監査全体の上限。ドリフト検出の待ち時間を含む。
+	// 監査全体の上限。ドリフト検出の待ち時間（3 スタック × 最大 3 分）に、ほかのチェックの分の余裕を足す。
 	auditTimeout = 10 * time.Minute
 	// ドリフト検出の状態を確かめる間隔と回数（最大 3 分待つ）。
 	driftPollInterval = 5 * time.Second
@@ -76,9 +76,10 @@ func run(detail bool) int {
 		checkAccessKeys(iamClient),
 		checkCloudTrail(cloudtrail.NewFromConfig(cfg)),
 		checkAccessAnalyzer(accessanalyzer.NewFromConfig(cfg)),
-		checkDrift(cfn, driftStacks, driftPollInterval, driftMaxPolls),
 		checkWakeAPI(cfn, httpAPI, wakeSpec),
 		checkPublicEntrances(cfn, httpAPI, apigateway.NewFromConfig(cfg), lambda.NewFromConfig(cfg), wakeSpec),
+		// 時間のかかるドリフト検出（スタックごとに最大 3 分）は最後に回し、ほかのチェックの時間を削らない。
+		checkDrift(cfn, driftStacks, driftPollInterval, driftMaxPolls),
 	}
 
 	findings := runChecks(ctx, checks)
