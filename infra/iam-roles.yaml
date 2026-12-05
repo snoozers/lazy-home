@@ -166,7 +166,7 @@ Resources:
   OperatorUserPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      ManagedPolicyName: lazy-home-operator-user
+      ManagedPolicyName: lazy-home-iam-roles-user
       # Description を変えるとポリシーが作り直しになり、名前が固定なので更新が失敗する。中身を変えても Description は変えない。
       Description: Lets the lazy-home user assume the operator role and manage its own MFA device
       Users:

@@ -7,7 +7,7 @@
 
 | スタック | テンプレート | デプロイする人 | 中身 |
 |---|---|---|---|
-| `lazy-home-operator` | `infra/operator.yaml` | ルートユーザーが CloudShell で手動で | 手作業用の IAM ロール `lazy-home-operator` と閲覧用ロール `lazy-home-viewer`（どちらも MFA 必須）、`lazy-home` ユーザーに常時付ける最小限の権限 |
+| `lazy-home-iam-roles` | `infra/iam-roles.yaml` | ルートユーザーが CloudShell で手動で | 手作業用の IAM ロール `lazy-home-operator` と閲覧用ロール `lazy-home-viewer`（どちらも MFA 必須）、`lazy-home` ユーザーに常時付ける最小限の権限 |
 | `lazy-home-bootstrap` | `infra/bootstrap.yaml` | 人が作業用ロールで手動で | GitHub の OIDC プロバイダ、デプロイ用 IAM ロール `github-actions-lazy-home-deploy` とその権限 |
 | `lazy-home` | `template.yaml` | GitHub Actions（master への push） | 起床 API（HTTP API、Lambda、ロググループ）。SAM の成果物置き場として `aws-sam-cli-managed-default` スタックも自動で作られる |
 
@@ -23,17 +23,17 @@
 - IAM ユーザー `lazy-home` が常時持つ権限は、作業用ロール・閲覧用ロールを引き受けることと自分の MFA の管理、`aws login` に必要な AWS 管理ポリシー `SignInLocalDevelopmentAccess` だけ。アクセスキーは作らない。
 - コンソールで画面を眺めるだけのときは、閲覧用ロール `lazy-home-viewer`（AWS 管理ポリシー `ViewOnlyAccess`）を使う。設定や一覧は見られるが、データの中身（SSM の値、S3 のオブジェクトなど）は読めない。
 - 作業用ロール・閲覧用ロールは、MFA を通してサインインしたときだけ引き受けられる（信頼ポリシーの `aws:MultiFactorAuthPresent`）。CLI では `aws login` でサインインする。`aws login` の認証情報はこの条件を満たす。
-- 作業用ロールの権限で作れる・変えられる IAM の対象は、GitHub 用の OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけ。ほかに `/lazy-home/*` の SSM パラメータを登録できる。`AdministratorAccess` や `IAMFullAccess` は付けない。中身は `infra/operator.yaml` が正本。
+- 作業用ロールの権限で作れる・変えられる IAM の対象は、GitHub 用の OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけ。ほかに `/lazy-home/*` の SSM パラメータを登録できる。`AdministratorAccess` や `IAMFullAccess` は付けない。中身は `infra/iam-roles.yaml` が正本。
 
-### 0.1 作業用ロールのスタックをデプロイする（最初の一度と、作業用ロールの権限を変えるときだけ）
+### 0.1 ロールのスタックをデプロイする（最初の一度と、ロールの権限を変えるときだけ）
 
-作業用ロールのスタック `lazy-home-operator` は、作業用ロール自身を含む。作業用ロールに自分の権限を広げさせないため、このスタックだけはルートユーザーでデプロイする（AWS コンソールの CloudShell で、`infra/operator.yaml` をアップロードして実行する）。
+ロールのスタック `lazy-home-iam-roles` は、作業用ロール・閲覧用ロール自身と、`lazy-home` ユーザーに付く権限を含む。作業用ロールに自分の権限を広げさせないため、このスタックだけはルートユーザーでデプロイする（AWS コンソールの CloudShell で、`infra/iam-roles.yaml` をアップロードして実行する）。
 
 ```bash
 aws cloudformation deploy \
   --region ap-northeast-1 \
-  --stack-name lazy-home-operator \
-  --template-file operator.yaml \
+  --stack-name lazy-home-iam-roles \
+  --template-file iam-roles.yaml \
   --capabilities CAPABILITY_NAMED_IAM
 ```
 
@@ -41,7 +41,7 @@ aws cloudformation deploy \
 
 - 作業用ロール `lazy-home-operator`：`lazy-home` ユーザーが MFA 付きでだけ引き受けられる。セッションは最長 1 時間
 - 閲覧用ロール `lazy-home-viewer`：`ViewOnlyAccess` に加え、`/lazy-home/*` の SSM の値を読む操作を明示的に拒否している。引き受けの条件は作業用ロールと同じ
-- マネージドポリシー `lazy-home-operator-user`：`lazy-home` ユーザーに付く。作業用ロール・閲覧用ロールを引き受ける権限と、自分の MFA デバイスの管理（無効化・削除は MFA 付きのサインインからだけ）
+- マネージドポリシー `lazy-home-iam-roles-user`：`lazy-home` ユーザーに付く。作業用ロール・閲覧用ロールを引き受ける権限と、自分の MFA デバイスの管理（無効化・削除は MFA 付きのサインインからだけ）
 
 `SignInLocalDevelopmentAccess` はこのスタックの外で `lazy-home` ユーザーに付けてある。外さない。
 
@@ -76,7 +76,7 @@ aws sts get-caller-identity                 # Arn が assumed-role/lazy-home-ope
 - SecureString は既定のキー（`aws/ssm`）で暗号化するので、KMS の権限は要らない。
 - `ssm:GetParameter` は、あとで合言葉を AwakeSync に入れるときに値を確かめるためのもの。
 - 作業用ロールの権限は対象をデプロイ用ロールなどに絞っているが、それでも強い。ロールを作り（信頼ポリシーはこのとき決まる）、インラインポリシーを付けられるので、その気になれば自分が引き受けられるロールを作って権限を広げられる。CloudFormation は呼び出し元の権限でロールを作るため、これより弱くはできない。だから常時の権限にはせず、MFA 付きでロールを引き受けたときだけ使えるようにしている。
-- 信頼ポリシーの更新（`iam:UpdateAssumeRolePolicy`）は初回の作成には要らないので入れていない。リポジトリ名やブランチを変えて 2 節を流し直すときだけ、ルートユーザーで `infra/operator.yaml` に一時的に足して 0.1 節を流し、終わったら戻す。
+- 信頼ポリシーの更新（`iam:UpdateAssumeRolePolicy`）は初回の作成には要らないので入れていない。リポジトリ名やブランチを変えて 2 節を流し直すときだけ、ルートユーザーで `infra/iam-roles.yaml` に一時的に足して 0.1 節を流し、終わったら戻す。
 
 ## 1. 手動で作った OIDC プロバイダがあれば削除する
 
@@ -209,4 +209,4 @@ aws cloudformation wait stack-delete-complete --region ap-northeast-1 --stack-na
 
 権限の付け外しはないので、後片付けは要らない。作業用ロールのセッションは 1 時間で切れる。以降のデプロイは GitHub Actions がデプロイ用ロールで行う。準備用スタックを更新するとき（2 節）や SSM の値を変えるときは、0.3 節の手順で作業用ロールを引き受けてから行う。
 
-ルートユーザーを使うのは、作業用ロールのスタック `lazy-home-operator` を更新するとき（0.1 節）と、ルートユーザーにしかできない作業のときだけ。
+ルートユーザーを使うのは、ロールのスタック `lazy-home-iam-roles` を更新するとき（0.1 節）と、ルートユーザーにしかできない作業のときだけ。
