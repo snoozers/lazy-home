@@ -68,7 +68,7 @@ lazy-home は public リポジトリなので、Issue と Actions のログは�
 
 監査用ロール `lazy-home-audit` と IAM Access Analyzer `lazy-home-external-access`（どちらも無料）は、ロールのスタック `lazy-home-iam-roles`（`infra/iam-roles.yaml`）にある。
 
-1. ルートユーザーで、`deploy-setup.md` の 0.1 節の手順（CloudShell）でロールのスタックを更新する。#5 の方針（料金の予算をタグで絞る）に合わせて `--tags project=lazy-home` を付ける（0.1 節のコマンドへのタグの追加は #5 で行う）。
+1. ルートユーザーで、`deploy-setup.md` の 0.1 節の手順（CloudShell）でロールのスタックを更新する。コマンドは 0.1 節と同じで、費用の集計用のタグ `--tags project=lazy-home` も付ける（`docs/requirements.md` 6.4）。
 
    ```bash
    aws cloudformation deploy \
