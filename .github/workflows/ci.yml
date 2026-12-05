@@ -74,6 +74,7 @@ jobs:
           # deploy.yml の SAM CLI のバージョンと合わせる。
           version: 1.174.1
       - run: sam validate --lint
-      # デプロイの準備用スタック（手動でデプロイする）も cfn-lint で検査する。
+      # 手動でデプロイするスタック（準備用・作業用ロール）も cfn-lint で検査する。
       - run: sam validate --lint --template infra/bootstrap.yaml
+      - run: sam validate --lint --template infra/iam-roles.yaml
       - run: sam build
