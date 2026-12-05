@@ -2,6 +2,7 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >-
   lazy-home 起床 API（POST /wake）。AwakeSync のアラームから呼ばれ、SwitchBot のシーンでカーテンを開ける。
+  あわせて、API へのリクエストの急増を検知して通知し、自動で止める仕組み（仕様は「8. 攻撃の検知と対処」）を置く。
   仕様は docs/requirements.md「7. 起床 API（A-2）の仕様」。秘密は SSM Parameter Store（/lazy-home/*）に置き、このテンプレートには書かない。
 
 Resources:
@@ -51,7 +52,147 @@ Resources:
             Method: POST
             Path: /wake
 
+  # ---- 攻撃の検知と対処（仕様は docs/requirements.md「8. 攻撃の検知と対処」）----
+
+  # 通知先。メールの購読は手動で登録する（アドレスをリポジトリに置かない）。
+  # 中身はアラームの名前と閾値だけで秘密を含まないため、KMS での暗号化はしない
+  # （AWS 管理キーは CloudWatch から使えず、カスタマー管理キーは月 1 USD かかる）。
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: lazy-home-alerts
+
+  # トピックのポリシーを置くと既定のポリシー（アカウント全体に許可）が置き換わる。送信を許すのは CloudWatch アラームだけにする。
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref AlertTopic
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowAlarms
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref AlertTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+          # アカウント内のロール（デプロイ用ロール、作業用ロール）は IAM のポリシーだけで操作できるので、ここでは許可しない。
+          # アカウント全体に許可すると、SNS の権限を持たないロール（起床 Lambda のロールなど）からも偽の停止アラームを送れてしまう。
+
+  # 閾値は仕様 8.2。普段の呼び出しは1日に数件。次元を ApiId だけにして、全ステージ・全ルート（存在しないパスを含む）を数える。
+  ApiRequestsWarningAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: lazy-home-api-requests-warning
+      AlarmDescription: lazy-home の API へのリクエストが5分間で30件以上（通知だけ）
+      Namespace: AWS/ApiGateway
+      MetricName: Count
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref WakeHttpApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 30
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+  Api4xxWarningAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: lazy-home-api-4xx-warning
+      AlarmDescription: lazy-home の API の 4xx が5分間で20件以上（合言葉の総当たりの疑い。通知だけ）
+      Namespace: AWS/ApiGateway
+      MetricName: 4xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref WakeHttpApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 20
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+  ApiRequestsStopAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: lazy-home-api-requests-stop
+      AlarmDescription: lazy-home の API へのリクエストが5分間で150件以上（起床 API を自動で止める）
+      Namespace: AWS/ApiGateway
+      MetricName: Count
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref WakeHttpApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 150
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+
+  GuardLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/lazy-home-guard
+      RetentionInDays: 7
+
+  # トピックに届いたものを LINE に送り、停止のアラームなら起床 API を止める（仕様 8.3）。
+  GuardFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: go1.x
+    Properties:
+      FunctionName: lazy-home-guard
+      CodeUri: cmd/guard/
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures:
+        - arm64
+      MemorySize: 128
+      # AWS の 2 つの操作と LINE（10 秒で打ち切る）を待てる長さ。
+      Timeout: 30
+      LoggingConfig:
+        LogGroup: !Ref GuardLogGroup
+      Environment:
+        Variables:
+          WAKE_FUNCTION_NAME: !Ref WakeFunction
+          WAKE_API_ID: !Ref WakeHttpApi
+          STOP_ALARM_NAME: !Ref ApiRequestsStopAlarm
+      # 関数のロールが持てる権限の上限。infra/bootstrap.yaml の GuardFunctionBoundary で作る。
+      PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-guard-function-boundary
+      Policies:
+        - Statement:
+            # 合言葉や SwitchBot の秘密は読ませない。
+            - Effect: Allow
+              Action: ssm:GetParameters
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/line/*
+            - Effect: Allow
+              Action: lambda:PutFunctionConcurrency
+              Resource: !GetAtt WakeFunction.Arn
+            - Effect: Allow
+              Action: apigateway:PATCH
+              Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${WakeHttpApi}
+      Events:
+        Alert:
+          Type: SNS
+          Properties:
+            Topic: !Ref AlertTopic
+
 Outputs:
   WakeUrl:
     Description: AwakeSync の Rest-API 自動化に設定する URL
     Value: !Sub https://${WakeHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/wake
+  AlertTopicArn:
+    Description: 通知先の SNS トピック（メールの購読の登録に使う）
+    Value: !Ref AlertTopic

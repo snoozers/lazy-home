@@ -196,6 +196,11 @@ func unexpectedHTTPAPIs(ctx context.Context, check string, api HTTPAPI, wantID s
 			return found, fmt.Errorf("HTTP API を列挙できません: %w", err)
 		}
 		for _, a := range out.Items {
+			// 停止用 Lambda（cmd/guard）が止めると、既定のエンドポイントが無効になる。止まったままに気づけるよう報告する。
+			if aws.ToString(a.ApiId) == wantID && aws.ToBool(a.DisableExecuteApiEndpoint) {
+				found = append(found, Finding{Check: check, Detail: fmt.Sprintf(
+					"起床 API（%s）の既定のエンドポイントが無効です。自動停止したままの可能性があります（docs/deploy-setup.md 8.3）", aws.ToString(a.ApiId))})
+			}
 			if aws.ToString(a.ApiId) != wantID {
 				found = append(found, Finding{Check: check, Detail: fmt.Sprintf(
 					"想定外の API があります: %s（%s）", aws.ToString(a.Name), aws.ToString(a.ApiId))})

@@ -133,6 +133,10 @@ aws cloudformation deploy \
   - 権限: アプリのスタック（`lazy-home`）と SAM の成果物バケット、関数 `lazy-home-wake`、HTTP API、ロググループ `/aws/lambda/lazy-home-wake`、関数のロール `lazy-home-WakeFunctionRole-*` の操作に絞っている。関数のロールに付けられるマネージドポリシーは `AWSLambdaBasicExecutionRole` だけで、`iam:PassRole` は Lambda へ渡すときだけ。デプロイ用ロール自身は対象に入らないので、自分の権限は広げられない。
   - 関数のロールを作る・ポリシーを付ける・権限境界を付ける操作は、そのロールに権限境界 `lazy-home-wake-function-boundary` が付いているときだけできる。権限境界を外す操作は持たない。そのため、関数のロールに強い権限を付けて関数のコードを差し替え、アカウントの権限を広げることはできない。
   - 関数を API Gateway を通さずに動かす操作（直接の実行、関数 URL の作成、API Gateway 以外への実行許可の追加）は明示的に禁止している。
+- 停止用 Lambda（`lazy-home-guard`、8 節）のロールの権限境界 `lazy-home-guard-function-boundary`
+  - 許すのは、起床 Lambda の予約同時実行数の変更（`lambda:PutFunctionConcurrency`）、HTTP API の更新（`apigateway:PATCH`）、`/lazy-home/line/*` の読み取り、自分のロググループへの書き込みだけ。
+  - デプロイ用ロールは、`lazy-home-GuardFunctionRole-*` にこの境界が付いているときだけ権限を与えられる（起床 Lambda のロールと同じ作り）。境界は関数ごとに分けていて、起床 Lambda のロールに停止用の境界を付けることはできない。
+  - デプロイ用ロールは、通知先のトピック `lazy-home-alerts`、名前が `lazy-home-` で始まる CloudWatch アラーム、停止用 Lambda とそのロググループも扱える。トピックに購読を足せるのは停止用 Lambda だけ。停止用 Lambda を SNS 以外から動かす操作（直接の実行、関数 URL、SNS 以外への実行許可の追加）は禁止している。
 
 権限を変えるとき（初回のデプロイで `AccessDenied` が出て足りない操作を足すときなど）は、`infra/bootstrap.yaml` を直して同じコマンドを流す。足すのはエラーに出た操作だけにし、リソースを絞る。
 
@@ -233,3 +237,81 @@ aws cloudformation wait stack-delete-complete --region ap-northeast-1 --stack-na
 権限の付け外しはないので、後片付けは要らない。作業用ロールのセッションは 1 時間で切れる。以降のデプロイは GitHub Actions がデプロイ用ロールで行う。準備用スタックを更新するとき（2 節）や SSM の値を変えるときは、0.3 節の手順で作業用ロールを引き受けてから行う。
 
 ルートユーザーを使うのは、ロールのスタック `lazy-home-iam-roles` を更新するとき（0.1 節）と、ルートユーザーにしかできない作業のときだけ。
+
+## 8. 攻撃の検知と対処（自動停止）
+
+仕様は `docs/requirements.md`「8. 攻撃の検知と対処」。API へのリクエストが急増すると、SNS トピック `lazy-home-alerts` に通知が届き、メールと LINE（停止用 Lambda `lazy-home-guard` が転送）で知らせる。5 分間に 150 件以上になると、停止用 Lambda が起床 API を止める。
+
+### 8.1 入れるときの順番（最初の一度）
+
+権限が先に要るので、次の順に行う。逆にすると、デプロイが権限不足で失敗する。
+
+1. ルートユーザーで、ロールのスタックを更新する（0.1 節のコマンド）。作業用ロールが、停止用の権限境界を作り、メールの購読を登録し、止めた状態から戻せるようになる。
+2. 作業用ロールで、準備用スタックを更新する（2 節のコマンド）。停止用の権限境界ができ、デプロイ用ロールの権限が増える。権限が足りずに `UPDATE_ROLLBACK_FAILED` になったら、2 節の戻し方（ルートで 1. を直して流し直す → ロールバックを続ける → もう一度流す）に従う。
+3. アプリのスタックの変更を master にマージする。GitHub Actions がトピック、アラーム、停止用 Lambda をデプロイする。
+4. 下の 8.2 で、メールの購読を登録する。
+
+### 8.2 メールの購読を登録する
+
+メールアドレスはリポジトリと CI に置かないので、手で登録する。登録すると確認のメールが届くので、本文のリンクを開いて確定する。
+
+```bash
+TOPIC_ARN=$(aws cloudformation describe-stacks --region ap-northeast-1 --stack-name lazy-home \
+  --query "Stacks[0].Outputs[?OutputKey=='AlertTopicArn'].OutputValue" --output text)
+printf 'email: '; read -r EMAIL
+aws sns subscribe --region ap-northeast-1 --topic-arn "$TOPIC_ARN" --protocol email --notification-endpoint "$EMAIL"
+unset EMAIL
+```
+
+SNS の購読にはタグを付けられない（`project=lazy-home` のタグの対象外）。購読そのものに料金はかからない。
+
+確定できたかは、購読の一覧で `SubscriptionArn` が `PendingConfirmation` でなくなっていることで確かめる。
+
+```bash
+aws sns list-subscriptions-by-topic --region ap-northeast-1 --topic-arn "$TOPIC_ARN" \
+  --query "Subscriptions[].[Protocol,SubscriptionArn]" --output table
+```
+
+### 8.3 止まったときに戻す
+
+LINE に「起床 API を止めました」と届いたら、まず CloudWatch のメトリクスやロググループで、どれだけ呼ばれたかを確かめる。合言葉が漏れた疑いがあれば、戻す前に 8.4 で入れ替える。
+
+止めた状態は CloudFormation の外での変更なので、デプロイしても元に戻らない。作業用ロールで次の 2 つを行う。
+
+```bash
+API_ID=$(aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name lazy-home \
+  --logical-resource-id WakeHttpApi --query "StackResourceDetail.PhysicalResourceId" --output text)
+
+# HTTP API の既定のエンドポイントを有効に戻す
+aws apigatewayv2 update-api --region ap-northeast-1 --api-id "$API_ID" --no-disable-execute-api-endpoint
+
+# 起床 Lambda の予約同時実行数（0）を外す
+aws lambda delete-function-concurrency --region ap-northeast-1 --function-name lazy-home-wake
+```
+
+戻ったかどうかは、合言葉を付けずに `WakeUrl`（6 節）へ `POST` して 401 が返ることで確かめる（カーテンは開かない）。
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "<WakeUrl>"
+```
+
+攻撃が続いているうちに戻すと、また止まる。
+
+戻さずにいると、週 1 回の監査（`docs/security-checks.md`）が「起床 API の既定のエンドポイントが無効」を報告して Issue が立つ。戻したら、その Issue を閉じる。
+
+### 8.4 合言葉を入れ替える
+
+漏れた疑いがあるときは、新しい合言葉を作って 4 節の手順で `/lazy-home/wake/token` に `--overwrite` で登録し、AwakeSync の設定も同じ値に変える。
+
+起床 Lambda は読み込んだ設定を実行環境が生きている間使い回すので、実行環境が作り直されるまでは古い合言葉も通る。止めている間は Lambda が動かないので、止めた状態のまま入れ替えておく。
+
+### 8.5 動作を確かめる
+
+アラームの状態を手で「超えた」にすると、実際にリクエストを流さずに通知と停止を確かめられる。停止のアラーム（`lazy-home-api-requests-stop`）で試すと本当に止まるので、終わったら 8.3 で戻す。
+
+```bash
+aws cloudwatch set-alarm-state --region ap-northeast-1 --alarm-name lazy-home-api-requests-warning \
+  --state-value ALARM --state-reason "動作確認"
+```
+
+アラームは次の評価（1 分ほど）で実際の値に合わせた状態に戻る。

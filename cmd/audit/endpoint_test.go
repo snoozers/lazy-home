@@ -218,6 +218,12 @@ func TestCheckPublicEntrances(t *testing.T) {
 			want:   []string{"legacy"},
 		},
 		{
+			name:   "wake API endpoint disabled by the guard (auto-stopped)",
+			api:    fakeHTTPAPI{apis: []agv2types.Api{{ApiId: aws.String(testAPIID), Name: aws.String("lazy-home"), DisableExecuteApiEndpoint: aws.Bool(true)}}},
+			lambda: ourLambda,
+			want:   []string{"自動停止"},
+		},
+		{
 			name:   "unexpected REST API",
 			api:    fakeHTTPAPI{apis: ourAPI},
 			rest:   fakeRestAPI{apis: []agtypes.RestApi{{Id: aws.String("r1"), Name: aws.String("old-rest")}}},

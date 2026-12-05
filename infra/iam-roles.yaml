@@ -19,6 +19,18 @@ Parameters:
     Type: String
     Default: lazy-home
     Description: アプリのスタック名（失敗したときの削除だけを許す）
+  WakeFunctionName:
+    Type: String
+    Default: lazy-home-wake
+    Description: 起床 Lambda の関数名（自動停止から戻す操作の対象）
+  AlertTopicName:
+    Type: String
+    Default: lazy-home-alerts
+    Description: 通知先の SNS トピック名（メールの購読を登録する対象）
+  AlarmNamePrefix:
+    Type: String
+    Default: lazy-home-
+    Description: アプリのスタックが作る CloudWatch アラームの名前の接頭辞（動作確認でアラームの状態を変える対象）
   GitHubRepository:
     Type: String
     Default: snoozers/lazy-home
@@ -123,7 +135,7 @@ Resources:
                   - iam:ListAttachedRolePolicies
                   - iam:ListRoleTags
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/github-actions-lazy-home-deploy
-              - Sid: WakeFunctionBoundary
+              - Sid: FunctionBoundaries
                 Effect: Allow
                 Action:
                   - iam:CreatePolicy
@@ -137,7 +149,9 @@ Resources:
                   - iam:DeletePolicyVersion
                   - iam:TagPolicy
                   - iam:UntagPolicy
-                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-wake-function-boundary
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-wake-function-boundary
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-guard-function-boundary
               - Sid: LazyHomeParameters
                 Effect: Allow
                 Action:
@@ -145,12 +159,50 @@ Resources:
                   - ssm:GetParameter
                   - ssm:AddTagsToResource
                 Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/*
+              # ---- 攻撃の検知と対処（docs/requirements.md「8. 攻撃の検知と対処」、手順は docs/deploy-setup.md）----
+              # 通知先のトピックにメールの購読を登録する。登録できるのはメールだけ。
+              - Sid: AlertTopicEmailSubscription
+                Effect: Allow
+                Action: sns:Subscribe
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}
+                Condition:
+                  StringEquals:
+                    sns:Protocol: email
+              - Sid: AlertTopicRead
+                Effect: Allow
+                Action:
+                  - sns:GetTopicAttributes
+                  - sns:ListSubscriptionsByTopic
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}
+              - Sid: AlertTopicUnsubscribe
+                Effect: Allow
+                Action: sns:Unsubscribe
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}:*
+              # 自動停止から戻す操作（起床 Lambda の予約同時実行数の削除、HTTP API の既定のエンドポイントの再有効化）。
+              - Sid: RecoverWakeFunction
+                Effect: Allow
+                Action:
+                  - lambda:GetFunctionConcurrency
+                  - lambda:DeleteFunctionConcurrency
+                Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${WakeFunctionName}
+              - Sid: RecoverWakeApi
+                Effect: Allow
+                Action:
+                  - apigateway:GET
+                  - apigateway:PATCH
+                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+              # 動作確認でアラームの状態を一時的に変える（通知と自動停止が動くかを確かめる）。
+              - Sid: TestAlarms
+                Effect: Allow
+                Action: cloudwatch:SetAlarmState
+                Resource: !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AlarmNamePrefix}*
               - Sid: ConsoleListing
                 Effect: Allow
                 Action:
                   - iam:ListOpenIDConnectProviders
                   - iam:ListRoles
                   - ssm:DescribeParameters
+                  - cloudwatch:DescribeAlarms
                 Resource: "*"
 
   # コンソールで画面を眺めるための閲覧用ロール。設定や一覧は見られるが、データの中身（SSM の値、S3 のオブジェクトなど）は読めない。
@@ -283,6 +335,26 @@ Resources:
                   - logs:DescribeLogGroups
                   - logs:ListTagsForResource
                   - logs:ListTagsLogGroup
+                Resource: "*"
+              # 攻撃の検知と対処（docs/requirements.md 8 章）のリソースのドリフト検出で使う。設定だけを読む
+              # （SNS で送られたメッセージや、アラームの履歴の中身は読まない）。
+              # 停止用 Lambda、そのロール、ロググループ、HTTP API の設定は、上の ReadIam / ReadApiGateway / ReadLambdaSettings / ReadLogGroupSettings で読める。
+              - Sid: ReadAlertTopic
+                Effect: Allow
+                Action:
+                  - sns:GetTopicAttributes
+                  - sns:GetDataProtectionPolicy
+                  - sns:ListTagsForResource
+                  - sns:ListSubscriptionsByTopic
+                  - sns:GetSubscriptionAttributes
+                Resource:
+                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}
+                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}:*
+              - Sid: ReadAlarms
+                Effect: Allow
+                Action:
+                  - cloudwatch:DescribeAlarms
+                  - cloudwatch:ListTagsForResource
                 Resource: "*"
               # 上の許可では読めないが、AWS 側でポリシーの意味が変わっても秘密が読めないように明示的に拒否する。
               - Sid: DenyLazyHomeParameterValues

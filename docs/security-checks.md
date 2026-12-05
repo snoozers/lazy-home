@@ -15,7 +15,7 @@
 | E. ワークフローの危険な書き方 | zizmor（`security.yml`。PR・push・週 1 回） | PR の失敗表示。週 1 回の実行で見つかったら Issue | なし | 人が直した PR をマージする | 次の実行から |
 | F. IaC の設定ミス | checkov（`security.yml`。`template.yaml` と `infra/*.yaml`）と cfn-lint（`ci.yml`） | 同上 | なし | 人が直した PR をマージする | `template.yaml` は `deploy.yml`、`infra/*.yaml` は手動デプロイ（`deploy-setup.md`） |
 | G. AWS アカウントの設定 | `cmd/audit`（週 1 回。監査用ロールで読み取りだけ）。ルートの MFA とアクセスキー、IAM ユーザーのアクセスキー、CloudTrail、IAM Access Analyzer、スタックのドリフト | Issue（件数だけ。2 節） | なし | 手元で `make audit` を実行して詳細を見て、人が直す（5 節） | 手動 |
-| H. 公開エンドポイント | `cmd/audit` の中で、起床 API のルートが `POST /wake` だけで呼び出し制限が `template.yaml` のとおりか、ほかの API・REST API・Function URL・Lambda のリソースポリシーで外から呼べる入口がないかを確かめる（実際にリクエストは送らない） | 同上 | なし | 同上 | 同上 |
+| H. 公開エンドポイント | `cmd/audit` の中で、起床 API のルートが `POST /wake` だけで呼び出し制限が `template.yaml` のとおりか、ほかの API・REST API・Function URL・Lambda のリソースポリシーで外から呼べる入口がないかを確かめる（実際にリクエストは送らない）。起床 API の既定のエンドポイントが無効（攻撃を検知して自動停止したまま）なら、それも報告する | 同上 | なし | 同上 | 同上 |
 
 攻撃の検知と遮断（リクエストの急増など）は #6、料金の通知は #5 で扱う。この仕組みは「設定や依存に穴がないか」を定期的に確かめるもの。
 
@@ -61,6 +61,7 @@ lazy-home は public リポジトリなので、Issue と Actions のログは�
   - アクセスキー: 使われていないことを確かめて削除する。
   - ルートの MFA、CloudTrail: コンソールで有効にする。
   - Access Analyzer の検出結果: 外部に公開しているリソースを確かめ、意図しないものなら閉じる。意図したものなら、アーカイブルール（`infra/iam-roles.yaml`）に足す。
+  - 起床 API の既定のエンドポイントが無効: 攻撃を検知して自動停止したまま（`docs/requirements.md` 8.3）。原因を確かめてから `docs/deploy-setup.md` 8.3 の手順で戻す。
   - 起床 API の設定、外から呼べる入口: 手で足された API、Function URL、リソースポリシーを消す。`template.yaml` を変えたなら `wakeSpec`（`cmd/audit/main.go`）も合わせる。
   - 「チェックを最後まで実行できませんでした」: 多くは監査用ロールの権限不足。`make audit` で AWS のエラーを見て、`infra/iam-roles.yaml` の `AuditRole` に読み取りの権限を足す。
 
