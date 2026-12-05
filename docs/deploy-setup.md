@@ -138,7 +138,9 @@ aws cloudformation deploy \
   - デプロイ用ロールは、`lazy-home-GuardFunctionRole-*` にこの境界が付いているときだけ権限を与えられる（起床 Lambda のロールと同じ作り）。境界は関数ごとに分けていて、起床 Lambda のロールに停止用の境界を付けることはできない。
   - デプロイ用ロールは、通知先のトピック `lazy-home-alerts`、名前が `lazy-home-` で始まる CloudWatch アラーム、停止用 Lambda とそのロググループも扱える。トピックに購読を足せるのは停止用 Lambda だけ。停止用 Lambda を SNS 以外から動かす操作（直接の実行、関数 URL、SNS 以外への実行許可の追加）は禁止している。
 
-権限を変えるとき（初回のデプロイで `AccessDenied` が出て足りない操作を足すときなど）は、`infra/bootstrap.yaml` を直して同じコマンドを流す。足すのはエラーに出た操作だけにし、リソースを絞る。
+権限を変えるときは、`infra/bootstrap.yaml` を直して同じコマンドを流す。足す・消す操作は、デプロイの前に CI（`tools/permcheck`）が過不足として出す。手順は `docs/deploy-permissions.md`。
+
+SAM の成果物バケット（`aws-sam-cli-managed-default` スタック）は既にあるものを使い、デプロイ用ロールには作る権限を与えていない（`sam deploy --resolve-s3` は、あれば読むだけ）。スタックを消してしまったときは、管理者の権限で `sam deploy --resolve-s3` を一度流して作り直す。
 
 `template.yaml` の変更が準備用スタックの変更（新しい権限や権限境界）に依存するときは、**先にこの節で準備用スタックを更新してから**、`template.yaml` の変更を master にマージする。逆にすると、master へのマージで動くデプロイが権限不足で失敗する。
 

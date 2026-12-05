@@ -139,26 +139,29 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Sid: CloudFormationStacks
+              # sam deploy（変更セットで更新する）と deploy.yml の出力の表示が呼ぶ操作だけ（SAM CLI 1.174.1 の samcli/lib/deploy/deployer.py で確認）。
+              # 過不足は tools/permcheck が CI で確かめる（infra/deploy-permissions.yaml、docs/deploy-permissions.md）。
+              - Sid: CloudFormationAppStack
                 Effect: Allow
                 Action:
-                  - cloudformation:CreateStack
-                  - cloudformation:UpdateStack
                   - cloudformation:DescribeStacks
                   - cloudformation:DescribeStackEvents
-                  - cloudformation:DescribeStackResource
-                  - cloudformation:DescribeStackResources
-                  - cloudformation:ListStackResources
-                  - cloudformation:GetTemplate
                   - cloudformation:GetTemplateSummary
                   - cloudformation:CreateChangeSet
                   - cloudformation:DescribeChangeSet
                   - cloudformation:ExecuteChangeSet
-                  - cloudformation:DeleteChangeSet
-                  - cloudformation:ListChangeSets
-                Resource:
-                  - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
-                  - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default/*
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
+              # sam deploy --resolve-s3 は SAM の管理スタックを読んでバケット名を得るだけ（既にあれば作らない。samcli/lib/utils/managed_cloudformation_stack.py）。
+              # 管理スタックが無いときに作る権限は与えない（docs/deploy-setup.md）。
+              - Sid: SamManagedStack
+                Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default/*
+              # deploy.yml のデプロイ前の確認で、このスタック（準備用スタック）がリポジトリのとおりにデプロイ済みかを読む。
+              - Sid: ReadBootstrapStackTemplate
+                Effect: Allow
+                Action: cloudformation:GetTemplate
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*
               - Sid: CloudFormationSamTransform
                 Effect: Allow
                 Action: cloudformation:CreateChangeSet
@@ -174,32 +177,36 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
                   - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:changeSet/*
-              - Sid: CloudFormationRead
-                Effect: Allow
-                Action:
-                  - cloudformation:ValidateTemplate
-                  - cloudformation:GetTemplateSummary
-                Resource: "*"
+              # sam deploy は成果物の有無の確認（HeadObject）とアップロード（PutObject）だけを行う（samcli/lib/package/s3_uploader.py）。
+              # Lambda のコードは CloudFormation 経由でこのロールの権限で読まれる（s3:GetObject）。
               - Sid: SamArtifactBucket
                 Effect: Allow
                 Action:
-                  - s3:CreateBucket
-                  - s3:GetBucket*
-                  - s3:PutBucket*
-                  - s3:GetEncryptionConfiguration
-                  - s3:PutEncryptionConfiguration
-                  - s3:GetLifecycleConfiguration
-                  - s3:PutLifecycleConfiguration
-                  - s3:ListBucket
                   - s3:GetObject
                   - s3:PutObject
-                  - s3:PutObjectTagging
-                Resource:
-                  - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-samclisourcebucket-*
-                  - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-samclisourcebucket-*/*
+                Resource: !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-samclisourcebucket-*/*
+              # 操作は AWS::Lambda::Function / Permission のスキーマのハンドラーの権限から、使わないプロパティ用のものを除いたもの。
               - Sid: WakeFunction
                 Effect: Allow
-                Action: lambda:*
+                Action:
+                  - lambda:CreateFunction
+                  - lambda:DeleteFunction
+                  - lambda:GetFunction
+                  - lambda:UpdateFunctionCode
+                  - lambda:UpdateFunctionConfiguration
+                  - lambda:TagResource
+                  - lambda:UntagResource
+                  - lambda:PutFunctionConcurrency
+                  - lambda:DeleteFunctionConcurrency
+                  - lambda:GetFunctionCodeSigningConfig
+                  - lambda:GetFunctionRecursionConfig
+                  - lambda:GetFunctionScalingConfig
+                  - lambda:GetRuntimeManagementConfig
+                  - lambda:AssociateRuntimeAlias
+                  # 実行の許可（AWS::Lambda::Permission）。誰に許すかは下の Deny で絞る。
+                  - lambda:AddPermission
+                  - lambda:RemovePermission
+                  - lambda:GetPolicy
                 Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppFunctionName}
               # 関数を API Gateway（合言葉と呼び出し制限）を通さずに動かせる操作は禁止する。
               # 直接の実行、関数 URL、API Gateway 以外への実行許可の追加が対象。デプロイでは使わない。
@@ -304,9 +311,28 @@ Resources:
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}:*
               # ---- 攻撃の検知と対処（docs/requirements.md「8. 攻撃の検知と対処」）----
               # 停止用 Lambda。SNS 以外からは動かせないようにする（関数 URL や直接の実行で、誰でも起床 API を止められないように）。
+              # 操作は AWS::Lambda::Function / Permission のスキーマのハンドラーの権限から、使わないプロパティ用のものを除いたもの。
               - Sid: GuardFunction
                 Effect: Allow
-                Action: lambda:*
+                Action:
+                  - lambda:CreateFunction
+                  - lambda:DeleteFunction
+                  - lambda:GetFunction
+                  - lambda:UpdateFunctionCode
+                  - lambda:UpdateFunctionConfiguration
+                  - lambda:TagResource
+                  - lambda:UntagResource
+                  - lambda:PutFunctionConcurrency
+                  - lambda:DeleteFunctionConcurrency
+                  - lambda:GetFunctionCodeSigningConfig
+                  - lambda:GetFunctionRecursionConfig
+                  - lambda:GetFunctionScalingConfig
+                  - lambda:GetRuntimeManagementConfig
+                  - lambda:AssociateRuntimeAlias
+                  # 実行の許可（AWS::Lambda::Permission）。誰に許すかは下の Deny で絞る。
+                  - lambda:AddPermission
+                  - lambda:RemovePermission
+                  - lambda:GetPolicy
                 Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GuardFunctionName}
               - Sid: DenyGuardFunctionBypass
                 Effect: Deny
