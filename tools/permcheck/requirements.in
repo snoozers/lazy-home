@@ -1,0 +1,5 @@
+# permcheck の依存。requirements.txt は pip-compile --generate-hashes --strip-extras で作る（docs/deploy-permissions.md）。
+# aws-sam-translator は deploy.yml の SAM CLI（1.174.1）が使う版に合わせる（SAM の変換の結果を同じにするため）。
+cfn-lint==1.61.0
+aws-sam-translator==1.118.0
+pytest
