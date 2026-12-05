@@ -342,6 +342,8 @@ Resources:
                   - iam:GetRolePolicy
                   - iam:ListRolePolicies
                   - iam:ListAttachedRolePolicies
+                  # スタックのタグ（project=lazy-home）を付け外しするとき、CloudFormation は今のタグを読む。
+                  - iam:ListRoleTags
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-GuardFunctionRole-*
               - Sid: GuardFunctionRoleGrantWithinBoundary
                 Effect: Allow
@@ -385,6 +387,8 @@ Resources:
                   - sns:UntagResource
                   - sns:ListTagsForResource
                   - sns:ListSubscriptionsByTopic
+                  # CloudFormation の AWS::SNS::Topic は、読み取りと更新のたびにデータ保護ポリシーを読む（設定していなくても）。
+                  - sns:GetDataProtectionPolicy
                 Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}
               - Sid: AlertTopicSubscribeGuardFunction
                 Effect: Allow
