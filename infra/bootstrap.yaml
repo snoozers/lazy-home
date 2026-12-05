@@ -22,6 +22,18 @@ Parameters:
     Type: String
     Default: lazy-home-wake
     Description: アプリの Lambda 関数名（template.yaml の FunctionName と合わせる）
+  GuardFunctionName:
+    Type: String
+    Default: lazy-home-guard
+    Description: 停止用 Lambda の関数名（template.yaml の GuardFunction の FunctionName と合わせる）
+  AlertTopicName:
+    Type: String
+    Default: lazy-home-alerts
+    Description: 通知先の SNS トピック名（template.yaml の AlertTopic の TopicName と合わせる）
+  AlarmNamePrefix:
+    Type: String
+    Default: lazy-home-
+    Description: アプリのスタックが作る CloudWatch アラームの名前の接頭辞
 
 Resources:
   # 関数のロールの権限境界。関数のロールが持てる権限の上限で、ロールにどんなポリシーを付けても、これを超えた操作はできない。
@@ -49,6 +61,40 @@ Resources:
             Resource:
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppFunctionName}
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppFunctionName}:*
+
+  # 停止用 Lambda（template.yaml の GuardFunction）のロールの権限境界。考え方は WakeFunctionBoundary と同じ。
+  # 止める操作（起床 Lambda の同時実行数の変更、HTTP API の更新）と、LINE の設定の読み取りだけを上限にする。
+  # 名前は template.yaml の GuardFunction の PermissionsBoundary と合わせる。
+  GuardFunctionBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: lazy-home-guard-function-boundary
+      Description: Upper limit of permissions for the lazy-home guard function role
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ReadLineParameters
+            Effect: Allow
+            Action: ssm:GetParameters
+            Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/line/*
+          - Sid: StopWakeFunction
+            Effect: Allow
+            Action: lambda:PutFunctionConcurrency
+            Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppFunctionName}
+          # HTTP API の ID はアプリのスタックで決まるので、境界では /apis/* までに絞る（関数のロールで対象の API に絞る）。
+          - Sid: DisableWakeApiEndpoint
+            Effect: Allow
+            Action: apigateway:PATCH
+            Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+          - Sid: WriteOwnLogs
+            Effect: Allow
+            Action:
+              - logs:CreateLogGroup
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource:
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}:*
 
   GitHubOidcProvider:
     Type: AWS::IAM::OIDCProvider
@@ -241,6 +287,122 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppFunctionName}
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppFunctionName}:*
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}:*
+              # ---- 攻撃の検知と対処（docs/requirements.md「8. 攻撃の検知と対処」）----
+              # 停止用 Lambda。SNS 以外からは動かせないようにする（関数 URL や直接の実行で、誰でも起床 API を止められないように）。
+              - Sid: GuardFunction
+                Effect: Allow
+                Action: lambda:*
+                Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GuardFunctionName}
+              - Sid: DenyGuardFunctionBypass
+                Effect: Deny
+                Action:
+                  - lambda:InvokeFunction
+                  - lambda:InvokeAsync
+                  - lambda:InvokeFunctionUrl
+                  - lambda:CreateFunctionUrlConfig
+                  - lambda:UpdateFunctionUrlConfig
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GuardFunctionName}
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GuardFunctionName}:*
+              - Sid: DenyGuardFunctionPermissionExceptSns
+                Effect: Deny
+                Action: lambda:AddPermission
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GuardFunctionName}
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GuardFunctionName}:*
+                Condition:
+                  StringNotEquals:
+                    lambda:Principal: sns.amazonaws.com
+              # 停止用 Lambda のロール。WakeFunctionRole と同じく、権限を与える操作は権限境界 GuardFunctionBoundary が付いているときだけ許す。
+              # 境界は関数ごとに分け、起床 Lambda のロールに停止用の境界を付けることはできないようにする。
+              - Sid: GuardFunctionRole
+                Effect: Allow
+                Action:
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:UpdateRole
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:DeleteRolePolicy
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-GuardFunctionRole-*
+              - Sid: GuardFunctionRoleGrantWithinBoundary
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:PutRolePolicy
+                  - iam:PutRolePermissionsBoundary
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-GuardFunctionRole-*
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref GuardFunctionBoundary
+              - Sid: GuardFunctionRoleManagedPolicy
+                Effect: Allow
+                Action: iam:AttachRolePolicy
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-GuardFunctionRole-*
+                Condition:
+                  ArnEquals:
+                    iam:PolicyARN: !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref GuardFunctionBoundary
+              - Sid: GuardFunctionRoleDetachManagedPolicy
+                Effect: Allow
+                Action: iam:DetachRolePolicy
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-GuardFunctionRole-*
+              - Sid: PassGuardFunctionRoleToLambda
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-GuardFunctionRole-*
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: lambda.amazonaws.com
+              # 通知先のトピック。購読の追加は停止用 Lambda に限る（メールの購読は人が作業用ロールで登録する）。
+              - Sid: AlertTopic
+                Effect: Allow
+                Action:
+                  - sns:CreateTopic
+                  - sns:DeleteTopic
+                  - sns:GetTopicAttributes
+                  - sns:SetTopicAttributes
+                  - sns:TagResource
+                  - sns:UntagResource
+                  - sns:ListTagsForResource
+                  - sns:ListSubscriptionsByTopic
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}
+              - Sid: AlertTopicSubscribeGuardFunction
+                Effect: Allow
+                Action: sns:Subscribe
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}
+                Condition:
+                  StringEquals:
+                    sns:Protocol: lambda
+                    sns:Endpoint: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GuardFunctionName}
+              - Sid: AlertTopicSubscriptions
+                Effect: Allow
+                Action:
+                  - sns:Unsubscribe
+                  - sns:GetSubscriptionAttributes
+                  - sns:SetSubscriptionAttributes
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}:*
+              - Sid: Alarms
+                Effect: Allow
+                Action:
+                  - cloudwatch:PutMetricAlarm
+                  - cloudwatch:DeleteAlarms
+                  - cloudwatch:TagResource
+                  - cloudwatch:UntagResource
+                  - cloudwatch:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AlarmNamePrefix}*
+              - Sid: ReadAlarmsAndTopics
+                Effect: Allow
+                Action:
+                  - cloudwatch:DescribeAlarms
+                  - sns:ListTopics
+                Resource: "*"
               - Sid: DescribeLogGroups
                 Effect: Allow
                 Action: logs:DescribeLogGroups
@@ -250,6 +412,9 @@ Outputs:
   WakeFunctionBoundaryArn:
     Description: 関数のロールの権限境界（template.yaml の PermissionsBoundary と一致すること）
     Value: !Ref WakeFunctionBoundary
+  GuardFunctionBoundaryArn:
+    Description: 停止用 Lambda のロールの権限境界（template.yaml の GuardFunction の PermissionsBoundary と一致すること）
+    Value: !Ref GuardFunctionBoundary
   DeployRoleArn:
     Description: GitHub の Actions 変数 AWS_DEPLOY_ROLE_ARN に登録する値
     Value: !GetAtt DeployRole.Arn
