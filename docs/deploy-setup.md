@@ -34,8 +34,11 @@ aws cloudformation deploy \
   --region ap-northeast-1 \
   --stack-name lazy-home-iam-roles \
   --template-file iam-roles.yaml \
-  --capabilities CAPABILITY_NAMED_IAM
+  --capabilities CAPABILITY_NAMED_IAM \
+  --tags project=lazy-home
 ```
+
+`--tags project=lazy-home` は費用の集計用のタグ。lazy-home のリソースにはすべて付ける（`docs/requirements.md` 6.4）。スタックに付けたタグは、タグを付けられる中のリソースすべてに広がる。
 
 作られるもの:
 
@@ -101,8 +104,23 @@ aws cloudformation deploy \
   --region ap-northeast-1 \
   --stack-name lazy-home-bootstrap \
   --template-file infra/bootstrap.yaml \
-  --capabilities CAPABILITY_NAMED_IAM
+  --capabilities CAPABILITY_NAMED_IAM \
+  --tags project=lazy-home
 ```
+
+タグ付きでデプロイするには、作業用ロールにこのスタックの `cloudformation:TagResource` / `UntagResource` が要る（`infra/iam-roles.yaml` の `BootstrapStackTags`）。足す前のロールで流すと `AccessDenied` になるので、先に 0.1 節を流す。タグを付け外しするとき、CloudFormation は各リソースの今のタグを読むので、`iam:ListOpenIDConnectProviderTags` / `ListRoleTags` / `ListPolicyTags` も要る。
+
+権限が足りずに `UPDATE_ROLLBACK_FAILED` になったときの戻し方（ロールバックも同じ権限で動くので、権限を直すまでは戻らない）:
+
+1. ルートで、足りない権限を足した `infra/iam-roles.yaml` を 0.1 節のコマンドで流す
+2. 作業用ロールでロールバックを続け、`UPDATE_ROLLBACK_COMPLETE` になるまで待つ
+
+   ```bash
+   aws cloudformation continue-update-rollback --region ap-northeast-1 --stack-name lazy-home-bootstrap
+   aws cloudformation describe-stacks --region ap-northeast-1 --stack-name lazy-home-bootstrap --query "Stacks[0].StackStatus" --output text
+   ```
+
+3. 作業用ロールで、この節のコマンドをもう一度流す
 
 作られるもの（中身は `infra/bootstrap.yaml` が正本）:
 
@@ -119,6 +137,8 @@ aws cloudformation deploy \
 権限を変えるとき（初回のデプロイで `AccessDenied` が出て足りない操作を足すときなど）は、`infra/bootstrap.yaml` を直して同じコマンドを流す。足すのはエラーに出た操作だけにし、リソースを絞る。
 
 `template.yaml` の変更が準備用スタックの変更（新しい権限や権限境界）に依存するときは、**先にこの節で準備用スタックを更新してから**、`template.yaml` の変更を master にマージする。逆にすると、master へのマージで動くデプロイが権限不足で失敗する。
+
+- 例: `deploy.yml` の `sam deploy` の `--tags project=lazy-home` は、デプロイ用ロールの `cloudformation:TagResource` / `UntagResource`（`CloudFormationAppStackTags`）に依存する。反映の順番は、0.1 節（ルート）→ この節（作業用ロール）→ master へのマージ。
 
 ## 3. GitHub にロール ARN を登録する
 
