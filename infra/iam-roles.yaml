@@ -67,6 +67,8 @@ Resources:
                   - cloudformation:DescribeStackEvents
                   - cloudformation:DescribeStackResources
                   - cloudformation:GetTemplate
+                  # 更新が失敗してロールバックも止まった（UPDATE_ROLLBACK_FAILED）ときに、ロールバックを続けるため。
+                  - cloudformation:ContinueUpdateRollback
                 Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${BootstrapStackName}/*
               # 準備用スタックは費用の集計用タグ（project=lazy-home）を付けてデプロイする（docs/deploy-setup.md の 2 節）。
               # タグ付きの変更セットを作ると cloudformation:TagResource / UntagResource も確かめられる（サービス認可リファレンスの CreateChangeSet）。
@@ -97,6 +99,8 @@ Resources:
                   - iam:CreateOpenIDConnectProvider
                   - iam:DeleteOpenIDConnectProvider
                   - iam:GetOpenIDConnectProvider
+                  # タグ付きで更新するとき、CloudFormation は今のタグを読んでから差分を付け外しする（更新とロールバックの両方）。
+                  - iam:ListOpenIDConnectProviderTags
                   - iam:TagOpenIDConnectProvider
                   - iam:UntagOpenIDConnectProvider
                   - iam:UpdateOpenIDConnectProviderThumbprint
@@ -117,6 +121,7 @@ Resources:
                   - iam:DeleteRolePolicy
                   - iam:ListRolePolicies
                   - iam:ListAttachedRolePolicies
+                  - iam:ListRoleTags
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/github-actions-lazy-home-deploy
               - Sid: WakeFunctionBoundary
                 Effect: Allow
@@ -125,6 +130,7 @@ Resources:
                   - iam:DeletePolicy
                   - iam:GetPolicy
                   - iam:GetPolicyVersion
+                  - iam:ListPolicyTags
                   - iam:ListPolicyVersions
                   - iam:ListEntitiesForPolicy
                   - iam:CreatePolicyVersion

@@ -108,7 +108,19 @@ aws cloudformation deploy \
   --tags project=lazy-home
 ```
 
-タグ付きでデプロイするには、作業用ロールにこのスタックの `cloudformation:TagResource` / `UntagResource` が要る（`infra/iam-roles.yaml` の `BootstrapStackTags`）。足す前のロールで流すと `AccessDenied` になるので、先に 0.1 節を流す。
+タグ付きでデプロイするには、作業用ロールにこのスタックの `cloudformation:TagResource` / `UntagResource` が要る（`infra/iam-roles.yaml` の `BootstrapStackTags`）。足す前のロールで流すと `AccessDenied` になるので、先に 0.1 節を流す。タグを付け外しするとき、CloudFormation は各リソースの今のタグを読むので、`iam:ListOpenIDConnectProviderTags` / `ListRoleTags` / `ListPolicyTags` も要る。
+
+権限が足りずに `UPDATE_ROLLBACK_FAILED` になったときの戻し方（ロールバックも同じ権限で動くので、権限を直すまでは戻らない）:
+
+1. ルートで、足りない権限を足した `infra/iam-roles.yaml` を 0.1 節のコマンドで流す
+2. 作業用ロールでロールバックを続け、`UPDATE_ROLLBACK_COMPLETE` になるまで待つ
+
+   ```bash
+   aws cloudformation continue-update-rollback --region ap-northeast-1 --stack-name lazy-home-bootstrap
+   aws cloudformation describe-stacks --region ap-northeast-1 --stack-name lazy-home-bootstrap --query "Stacks[0].StackStatus" --output text
+   ```
+
+3. 作業用ロールで、この節のコマンドをもう一度流す
 
 作られるもの（中身は `infra/bootstrap.yaml` が正本）:
 

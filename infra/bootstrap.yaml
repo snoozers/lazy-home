@@ -206,6 +206,8 @@ Resources:
                   - iam:GetRolePolicy
                   - iam:ListRolePolicies
                   - iam:ListAttachedRolePolicies
+                  # スタックのタグ（project=lazy-home）を付け外しするとき、CloudFormation は今のタグを読む。
+                  - iam:ListRoleTags
                 Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-WakeFunctionRole-*
               # 権限を与える操作は、ロールに権限境界 WakeFunctionBoundary が付いているときだけ許す。
               # 境界の付け替えも、この境界に付けるときだけ（外す iam:DeleteRolePermissionsBoundary は与えない）。
