@@ -35,6 +35,9 @@ Resources:
       Timeout: 25
       LoggingConfig:
         LogGroup: !Ref WakeLogGroup
+      # 関数のロールが持てる権限の上限。infra/bootstrap.yaml の WakeFunctionBoundary で作る。
+      # デプロイ用ロールはこれが付いたロールにしかポリシーを付けられないので、外したり変えたりするとデプロイが失敗する。
+      PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-wake-function-boundary
       Policies:
         - Statement:
             - Effect: Allow
