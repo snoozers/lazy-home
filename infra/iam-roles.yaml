@@ -2,6 +2,7 @@ AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   lazy-home の手作業用（準備用スタックの更新など）と閲覧用。IAM ユーザーが MFA 付きでだけ引き受けられる作業用ロール・閲覧用ロールと、
   そのユーザーに常時付ける最小限の権限（ロールを引き受けることと自分の MFA の管理）を作る。
+  定期セキュリティチェック用の監査用ロールと IAM Access Analyzer もここに置く（docs/security-checks.md）。
   このスタックは作業用ロール自身を含むため、ルートユーザーでだけデプロイする（作業用ロールに自分の権限を広げさせない）。
   手順は docs/deploy-setup.md。
 
@@ -18,6 +19,14 @@ Parameters:
     Type: String
     Default: lazy-home
     Description: アプリのスタック名（失敗したときの削除だけを許す）
+  GitHubRepository:
+    Type: String
+    Default: snoozers/lazy-home
+    Description: 監査用ロールを引き受けられる GitHub リポジトリ（owner/name）
+  AuditEnvironment:
+    Type: String
+    Default: security-audit
+    Description: 監査用ロールを引き受けられる GitHub の environment（.github/workflows/security.yml の aws-audit ジョブと合わせる）
 
 Resources:
   # 準備用スタック（infra/bootstrap.yaml）の更新と、SSM の秘密の登録に使うロール。
@@ -162,7 +171,134 @@ Resources:
                   - ssm:GetParameterHistory
                 Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/*
 
-  # IAM ユーザーに常時付ける権限。作業用ロール・閲覧用ロールを引き受けることと、自分の MFA デバイスの管理だけ。
+  # 定期セキュリティチェック（.github/workflows/security.yml の aws-audit ジョブと make audit）で使う、読み取り専用のロール。
+  # 引き受けられるのは、GitHub Actions の environment security-audit のジョブと、MFA 付きでサインインした IAM ユーザーだけ。
+  # デプロイ用ロール（ブランチ master の sub に完全一致）とは sub が重ならないので、互いのロールは引き受けられない。
+  # SSM の秘密の値と、ログの中身は読めない。
+  AuditRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: lazy-home-audit
+      # IAM の Description は ASCII などの文字しか使えない。
+      Description: Read-only security audit for lazy-home (GitHub Actions environment or MFA user)
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: GitHubActionsAuditJob
+            Effect: Allow
+            Principal:
+              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepository}:environment:${AuditEnvironment}
+          - Sid: OperatorUserWithMfa
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${OperatorUserName}
+            Action: sts:AssumeRole
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+      Policies:
+        - PolicyName: lazy-home-audit
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # ドリフト検出はリソースを変えないが、API 上は書き込み扱いなので明示する。検出の際は下の読み取り権限でリソースを読む。
+              - Sid: StackDrift
+                Effect: Allow
+                Action:
+                  - cloudformation:DetectStackDrift
+                  - cloudformation:DetectStackResourceDrift
+                  - cloudformation:DescribeStackDriftDetectionStatus
+                  - cloudformation:DescribeStackResourceDrifts
+                  - cloudformation:DescribeStackResource
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:DescribeStacks
+                  - cloudformation:GetTemplate
+                Resource: "*"
+              - Sid: ReadIam
+                Effect: Allow
+                Action:
+                  - iam:Get*
+                  - iam:List*
+                Resource: "*"
+              - Sid: ReadTrails
+                Effect: Allow
+                Action:
+                  - cloudtrail:DescribeTrails
+                  - cloudtrail:GetTrailStatus
+                Resource: "*"
+              - Sid: ReadAccessAnalyzer
+                Effect: Allow
+                Action:
+                  - access-analyzer:GetAnalyzer
+                  - access-analyzer:ListAnalyzers
+                  - access-analyzer:ListArchiveRules
+                  - access-analyzer:ListFindings
+                Resource: "*"
+              - Sid: ReadApiGateway
+                Effect: Allow
+                Action: apigateway:GET
+                Resource: "*"
+              # 関数のコードはリポジトリで公開しており、環境変数に秘密を置いていない（秘密は SSM）。
+              - Sid: ReadLambdaSettings
+                Effect: Allow
+                Action:
+                  - lambda:GetFunction
+                  - lambda:GetFunctionConfiguration
+                  - lambda:GetFunctionCodeSigningConfig
+                  - lambda:GetFunctionRecursionConfig
+                  - lambda:GetRuntimeManagementConfig
+                  - lambda:GetPolicy
+                  - lambda:ListFunctions
+                  - lambda:ListFunctionUrlConfigs
+                  - lambda:ListTags
+                Resource: "*"
+              # ロググループの設定だけを読む。ログの中身（GetLogEvents など）は読まない。
+              - Sid: ReadLogGroupSettings
+                Effect: Allow
+                Action:
+                  - logs:DescribeLogGroups
+                  - logs:ListTagsForResource
+                  - logs:ListTagsLogGroup
+                Resource: "*"
+              # 上の許可では読めないが、AWS 側でポリシーの意味が変わっても秘密が読めないように明示的に拒否する。
+              - Sid: DenyLazyHomeParameterValues
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:GetParametersByPath
+                  - ssm:GetParameterHistory
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/*
+
+  # アカウント単位の IAM Access Analyzer（外部アクセスの分析。無料）。外部から使えるリソースを検出結果に出し、cmd/audit が週 1 回確かめる。
+  # GitHub Actions の OIDC で引き受けるロール（デプロイ用・監査用）は意図した外部アクセスなので、アーカイブルールで除く。
+  # 除くのは、そのロールへの GitHub の OIDC プロバイダからのアクセスで、公開でないものだけ。ほかの相手を信頼させたら検出結果に出る。
+  ExternalAccessAnalyzer:
+    Type: AWS::AccessAnalyzer::Analyzer
+    Properties:
+      AnalyzerName: lazy-home-external-access
+      Type: ACCOUNT
+      ArchiveRules:
+        - RuleName: github-actions-oidc-roles
+          Filter:
+            - Property: resource
+              Eq:
+                - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/github-actions-lazy-home-deploy
+                - !GetAtt AuditRole.Arn
+            - Property: principal.Federated
+              Eq:
+                - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            - Property: isPublic
+              Eq:
+                - "false"
+
+  # IAM ユーザーに常時付ける権限。作業用ロール・閲覧用ロール・監査用ロールを引き受けることと、自分の MFA デバイスの管理だけ。
   # aws login に必要な AWS 管理ポリシー SignInLocalDevelopmentAccess は、このスタックの外で付けている。
   OperatorUserPolicy:
     Type: AWS::IAM::ManagedPolicy
@@ -181,6 +317,7 @@ Resources:
             Resource:
               - !GetAtt OperatorRole.Arn
               - !GetAtt ViewerRole.Arn
+              - !GetAtt AuditRole.Arn
           - Sid: ListVirtualMfaDevices
             Effect: Allow
             Action: iam:ListVirtualMFADevices
@@ -221,3 +358,6 @@ Outputs:
   ViewerRoleArn:
     Description: ~/.aws/config の閲覧用プロファイルの role_arn に書く値（コンソールでは「ロールの切り替え」で使う）
     Value: !GetAtt ViewerRole.Arn
+  AuditRoleArn:
+    Description: GitHub の Actions 変数 AWS_AUDIT_ROLE_ARN と、手元の監査用プロファイルの role_arn に書く値
+    Value: !GetAtt AuditRole.Arn
