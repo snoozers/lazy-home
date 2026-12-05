@@ -6,7 +6,12 @@ require (
 	github.com/aws/aws-lambda-go v1.55.1
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.23
+	github.com/aws/aws-sdk-go-v2/service/accessanalyzer v1.57.15
+	github.com/aws/aws-sdk-go-v2/service/apigateway v1.53.3
 	github.com/aws/aws-sdk-go-v2/service/apigatewayv2 v1.46.12
+	github.com/aws/aws-sdk-go-v2/service/cloudformation v1.87.1
+	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.65.15
+	github.com/aws/aws-sdk-go-v2/service/iam v1.69.0
 	github.com/aws/aws-sdk-go-v2/service/lambda v1.118.3
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.2
 )

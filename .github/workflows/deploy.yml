@@ -9,6 +9,8 @@ on:
     branches: [master]
     paths:
       - "cmd/**"
+      # 監査プログラム（security.yml から動かす）は Lambda に含まれないので、変わってもデプロイしない。
+      - "!cmd/audit/**"
       - "internal/**"
       - "go.mod"
       - "go.sum"
@@ -58,12 +60,15 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+      # --tags はスタックに付け、CloudFormation がタグを付けられるリソースすべてに広げる。
+      # 予算 LazyHome はこのタグで lazy-home の費用だけを集計している（docs/requirements.md 6.4）。
       - run: >-
           sam deploy
           --stack-name "$STACK_NAME"
           --region "$AWS_REGION"
           --resolve-s3
           --capabilities CAPABILITY_IAM
+          --tags project=lazy-home
           --no-confirm-changeset
           --no-fail-on-empty-changeset
       - name: Show the endpoint

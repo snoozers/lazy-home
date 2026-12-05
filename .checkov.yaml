@@ -1,0 +1,24 @@
+# checkov（IaC の検査、領域 F）の設定。.github/workflows/security.yml から使う。仕組みの全体は docs/security-checks.md。
+# 除外は「この構成では受け入れる」と判断したものだけ。理由を必ず書き、状況が変わったら外す。
+framework:
+  - cloudformation
+compact: true
+quiet: true
+skip-check:
+  # CKV_AWS_95 HTTP API のアクセスログ: 費用とログの量を抑えるため取らない。攻撃の検知（#6）は CloudWatch の指標（Count / 4xx）で行い、アクセスログは使わない（docs/requirements.md 8.2）。
+  - CKV_AWS_95
+  # CKV_AWS_158 ロググループの KMS 暗号化: ログに秘密を出していない（cmd/wake）。既定の暗号化で足り、KMS の月額を払わない。
+  - CKV_AWS_158
+  # CKV_AWS_117 Lambda を VPC に入れる: 外部 API（SwitchBot / LINE）を呼ぶだけで VPC 内の資源がない。NAT の費用もかかる。
+  - CKV_AWS_117
+  # CKV_AWS_115 関数の同時実行数の上限: HTTP API の呼び出し制限（毎秒 1 回・バースト 5）で抑えている。費用の暴走は、攻撃を検知したときに停止用 Lambda が起床 Lambda の予約同時実行数を 0 にして止める（#6、docs/requirements.md 8.3）。
+  - CKV_AWS_115
+  # CKV_AWS_116 DLQ: 起床 Lambda は HTTP API からの同期呼び出しなので DLQ は使われない。失敗は LINE で通知している。
+  # 停止用 Lambda は SNS からの非同期呼び出しで、失敗しても Lambda が再実行する。止める操作は繰り返しても同じ結果になり、取り残しは週 1 回の監査で見つかる。
+  - CKV_AWS_116
+  # CKV_AWS_26 SNS トピックの暗号化: 通知の中身はアラームの名前と閾値だけで秘密を含まない。AWS 管理キーは CloudWatch アラームから使えず、
+  # カスタマー管理キーは月 1 USD かかる（#6、template.yaml の AlertTopic）。
+  - CKV_AWS_26
+  # CKV_AWS_173 Lambda の環境変数の KMS 暗号化: 停止用 Lambda の環境変数は関数名・API の ID・アラーム名だけで秘密を含まない（秘密は SSM）。
+  # 保存時は既定の AWS 管理キーで暗号化される。
+  - CKV_AWS_173

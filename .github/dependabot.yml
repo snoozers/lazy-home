@@ -1,0 +1,41 @@
+# Dependabot の version updates（領域 B）。仕組みの全体は docs/security-checks.md。
+# 脆弱性の修正（security updates）はリポジトリの設定で有効にしてあり、このファイルの有無に関係なく PR が来る。
+# PR をマージする（ルールセットで CI の成功が必須）ことが承認で、go.mod が変わればそのまま deploy.yml で反映される。
+#
+# Dependabot が追えないもの（Go 本体、Dockerfile のベースイメージ、golangci-lint、SAM CLI、
+# security.yml の checkov / zizmor / govulncheck）は docs/security-checks.md の手順で手で上げる。
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    # 出たばかりの版は取り込まない（乗っ取られたパッケージが公開直後に取り下げられることが多いため）。
+    # security updates には効かない。
+    cooldown:
+      default-days: 7
+    groups:
+      aws-sdk:
+        patterns:
+          - "github.com/aws/*"
+    commit-message:
+      prefix: chore
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci
