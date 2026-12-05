@@ -59,6 +59,17 @@ Resources:
                   - cloudformation:DescribeStackResources
                   - cloudformation:GetTemplate
                 Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${BootstrapStackName}/*
+              # 準備用スタックは費用の集計用タグ（project=lazy-home）を付けてデプロイする（docs/deploy-setup.md の 2 節）。
+              # タグ付きの変更セットを作ると cloudformation:TagResource / UntagResource も確かめられる（サービス認可リファレンスの CreateChangeSet）。
+              # 変更セットの ARN にはスタック名が入らないので、変更セットは名前で絞れない。
+              - Sid: BootstrapStackTags
+                Effect: Allow
+                Action:
+                  - cloudformation:TagResource
+                  - cloudformation:UntagResource
+                Resource:
+                  - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${BootstrapStackName}/*
+                  - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:changeSet/*
               - Sid: FailedAppStackCleanup
                 Effect: Allow
                 Action:
