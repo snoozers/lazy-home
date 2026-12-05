@@ -1,0 +1,223 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  lazy-home の手作業用（準備用スタックの更新など）と閲覧用。IAM ユーザーが MFA 付きでだけ引き受けられる作業用ロール・閲覧用ロールと、
+  そのユーザーに常時付ける最小限の権限（ロールを引き受けることと自分の MFA の管理）を作る。
+  このスタックは作業用ロール自身を含むため、ルートユーザーでだけデプロイする（作業用ロールに自分の権限を広げさせない）。
+  手順は docs/deploy-setup.md。
+
+Parameters:
+  OperatorUserName:
+    Type: String
+    Default: lazy-home
+    Description: 作業用ロールを引き受ける IAM ユーザー名
+  BootstrapStackName:
+    Type: String
+    Default: lazy-home-bootstrap
+    Description: 準備用スタック名（infra/bootstrap.yaml）
+  AppStackName:
+    Type: String
+    Default: lazy-home
+    Description: アプリのスタック名（失敗したときの削除だけを許す）
+
+Resources:
+  # 準備用スタック（infra/bootstrap.yaml）の更新と、SSM の秘密の登録に使うロール。
+  # 権限は以前の「作業用ユーザーに付ける一時ポリシー」と同じ。作れる・変えられる IAM の対象は、
+  # OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけで、このロール自身とこのスタックは対象に入らない。
+  OperatorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: lazy-home-operator
+      # IAM の Description は ASCII などの文字しか使えない。
+      Description: Manual operations for lazy-home (bootstrap stack and SSM parameters). MFA required.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${OperatorUserName}
+            Action: sts:AssumeRole
+            # キーが無い（アクセスキーなどの長期の認証情報）と一致しないので、MFA を通したサインインからだけ引き受けられる。
+            # aws login（コンソールのサインインを CLI で使う）の認証情報で満たされることを確認済み。
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+      Policies:
+        - PolicyName: lazy-home-operator
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: BootstrapStack
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:ExecuteChangeSet
+                  - cloudformation:DeleteChangeSet
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:GetTemplate
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${BootstrapStackName}/*
+              - Sid: FailedAppStackCleanup
+                Effect: Allow
+                Action:
+                  - cloudformation:DeleteStack
+                  - cloudformation:DescribeStacks
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
+              - Sid: CloudFormationRead
+                Effect: Allow
+                Action:
+                  - cloudformation:GetTemplateSummary
+                  - cloudformation:ValidateTemplate
+                Resource: "*"
+              - Sid: GitHubOidcProvider
+                Effect: Allow
+                Action:
+                  - iam:CreateOpenIDConnectProvider
+                  - iam:DeleteOpenIDConnectProvider
+                  - iam:GetOpenIDConnectProvider
+                  - iam:TagOpenIDConnectProvider
+                  - iam:UntagOpenIDConnectProvider
+                  - iam:UpdateOpenIDConnectProviderThumbprint
+                  - iam:AddClientIDToOpenIDConnectProvider
+                  - iam:RemoveClientIDFromOpenIDConnectProvider
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+              - Sid: DeployRole
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:UpdateRole
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:PutRolePolicy
+                  - iam:GetRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/github-actions-lazy-home-deploy
+              - Sid: WakeFunctionBoundary
+                Effect: Allow
+                Action:
+                  - iam:CreatePolicy
+                  - iam:DeletePolicy
+                  - iam:GetPolicy
+                  - iam:GetPolicyVersion
+                  - iam:ListPolicyVersions
+                  - iam:ListEntitiesForPolicy
+                  - iam:CreatePolicyVersion
+                  - iam:DeletePolicyVersion
+                  - iam:TagPolicy
+                  - iam:UntagPolicy
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-wake-function-boundary
+              - Sid: LazyHomeParameters
+                Effect: Allow
+                Action:
+                  - ssm:PutParameter
+                  - ssm:GetParameter
+                  - ssm:AddTagsToResource
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/*
+              - Sid: ConsoleListing
+                Effect: Allow
+                Action:
+                  - iam:ListOpenIDConnectProviders
+                  - iam:ListRoles
+                  - ssm:DescribeParameters
+                Resource: "*"
+
+  # コンソールで画面を眺めるための閲覧用ロール。設定や一覧は見られるが、データの中身（SSM の値、S3 のオブジェクトなど）は読めない。
+  # 引き受けられる人と条件は作業用ロールと同じ。
+  ViewerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: lazy-home-viewer
+      Description: View-only console browsing for lazy-home. MFA required.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${OperatorUserName}
+            Action: sts:AssumeRole
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/job-function/ViewOnlyAccess
+      Policies:
+        # ViewOnlyAccess は SSM の値を読めないが、AWS 側でポリシーが変わっても秘密が読めないように明示的に拒否する。
+        - PolicyName: deny-lazy-home-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: DenyLazyHomeParameterValues
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                  - ssm:GetParametersByPath
+                  - ssm:GetParameterHistory
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/*
+
+  # IAM ユーザーに常時付ける権限。作業用ロール・閲覧用ロールを引き受けることと、自分の MFA デバイスの管理だけ。
+  # aws login に必要な AWS 管理ポリシー SignInLocalDevelopmentAccess は、このスタックの外で付けている。
+  OperatorUserPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: lazy-home-iam-roles-user
+      # Description を変えるとポリシーが作り直しになり、名前が固定なので更新が失敗する。中身を変えても Description は変えない。
+      Description: Lets the lazy-home user assume the operator role and manage its own MFA device
+      Users:
+        - !Ref OperatorUserName
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AssumeOperatorRoles
+            Effect: Allow
+            Action: sts:AssumeRole
+            Resource:
+              - !GetAtt OperatorRole.Arn
+              - !GetAtt ViewerRole.Arn
+          - Sid: ListVirtualMfaDevices
+            Effect: Allow
+            Action: iam:ListVirtualMFADevices
+            Resource: "*"
+          - Sid: CreateVirtualMfaDevice
+            Effect: Allow
+            Action: iam:CreateVirtualMFADevice
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:mfa/*
+          - Sid: ManageOwnMfa
+            Effect: Allow
+            Action:
+              - iam:EnableMFADevice
+              - iam:GetMFADevice
+              - iam:ListMFADevices
+              - iam:ResyncMFADevice
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:username}
+          # MFA を外す・消す操作は、MFA を通したサインインからだけ許す（パスワードだけで MFA を外されないように）。
+          # 使用中の仮想 MFA デバイスは、先に無効にしないと削除できない。
+          - Sid: DeactivateOwnMfaWithMfa
+            Effect: Allow
+            Action: iam:DeactivateMFADevice
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:user/${!aws:username}
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+          - Sid: DeleteVirtualMfaWithMfa
+            Effect: Allow
+            Action: iam:DeleteVirtualMFADevice
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:mfa/*
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+
+Outputs:
+  OperatorRoleArn:
+    Description: ~/.aws/config の作業用プロファイルの role_arn に書く値
+    Value: !GetAtt OperatorRole.Arn
+  ViewerRoleArn:
+    Description: ~/.aws/config の閲覧用プロファイルの role_arn に書く値（コンソールでは「ロールの切り替え」で使う）
+    Value: !GetAtt ViewerRole.Arn

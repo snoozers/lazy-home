@@ -3,140 +3,83 @@
 起床 API は GitHub Actions（`.github/workflows/deploy.yml`）から AWS にデプロイする。GitHub Actions は OIDC で IAM ロールを引き受けるので、長期のアクセスキーは作らない。この手順は Plans.md のタスク 2.3 でユーザーが行う。
 
 - リージョン: `ap-northeast-1`
-- スタックは 2 つに分ける。
+- スタックは 3 つに分ける。
 
 | スタック | テンプレート | デプロイする人 | 中身 |
 |---|---|---|---|
-| `lazy-home-bootstrap` | `infra/bootstrap.yaml` | 人が手元から手動で | GitHub の OIDC プロバイダ、デプロイ用 IAM ロール `github-actions-lazy-home-deploy` とその権限 |
+| `lazy-home-iam-roles` | `infra/iam-roles.yaml` | ルートユーザーが CloudShell で手動で | 手作業用の IAM ロール `lazy-home-operator` と閲覧用ロール `lazy-home-viewer`（どちらも MFA 必須）、`lazy-home` ユーザーに常時付ける最小限の権限 |
+| `lazy-home-bootstrap` | `infra/bootstrap.yaml` | 人が作業用ロールで手動で | GitHub の OIDC プロバイダ、デプロイ用 IAM ロール `github-actions-lazy-home-deploy` とその権限 |
 | `lazy-home` | `template.yaml` | GitHub Actions（master への push） | 起床 API（HTTP API、Lambda、ロググループ）。SAM の成果物置き場として `aws-sam-cli-managed-default` スタックも自動で作られる |
 
-デプロイ用ロールを GitHub Actions からデプロイすると、ロールが自分の権限を広げられてしまう。そのため準備用スタックだけは人が手動でデプロイする。
+デプロイ用ロールを GitHub Actions からデプロイすると、ロールが自分の権限を広げられてしまう。そのため準備用スタックは人が作業用ロールで手動でデプロイする。作業用ロールのスタックも同じ理由で、ルートユーザーだけがデプロイする。
 
 - 以下の `<ACCOUNT_ID>` は自分の AWS アカウント ID（12 桁）に置き換える。
 - SSM の秘密と GitHub の変数はテンプレートにできない（CloudFormation は SecureString を作れず、秘密をテンプレートに書かないため）。4 節以降で手動で登録する。
 
-## 0. 作業する IAM ユーザーに一時的な権限を付ける
+## 0. 作業用ロールを用意する
 
-ルートユーザーでは作業しない。作業用の IAM ユーザーに、以下のポリシーをインラインポリシーとして付ける。付ける操作だけは管理者（ほかに管理者の IAM ユーザーがいなければルートユーザー）で行う。作業が終わったら 7 節で外す。
+人の手作業（この手順の 1〜5 節、準備用スタックの更新、SSM の値の変更）は、作業用ロール `lazy-home-operator` で行う。ルートユーザーでは作業しない。IAM ユーザーに権限を付けたり外したりもしない。
 
-`AdministratorAccess` や `IAMFullAccess` は付けない。付けると、作業用ユーザーが自分自身に管理者権限を付けられるようになる。このポリシーで作れるのは、GitHub 用の OIDC プロバイダとデプロイ用ロール、関数のロールの権限境界、`/lazy-home/*` の SSM パラメータだけ。
+- IAM ユーザー `lazy-home` が常時持つ権限は、作業用ロール・閲覧用ロールを引き受けることと自分の MFA の管理、`aws login` に必要な AWS 管理ポリシー `SignInLocalDevelopmentAccess` だけ。アクセスキーは作らない。
+- コンソールで画面を眺めるだけのときは、閲覧用ロール `lazy-home-viewer`（AWS 管理ポリシー `ViewOnlyAccess`）を使う。設定や一覧は見られるが、データの中身（SSM の値、S3 のオブジェクトなど）は読めない。
+- 作業用ロール・閲覧用ロールは、MFA を通してサインインしたときだけ引き受けられる（信頼ポリシーの `aws:MultiFactorAuthPresent`）。CLI では `aws login` でサインインする。`aws login` の認証情報はこの条件を満たす。
+- 作業用ロールの権限で作れる・変えられる IAM の対象は、GitHub 用の OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけ。ほかに `/lazy-home/*` の SSM パラメータを登録できる。`AdministratorAccess` や `IAMFullAccess` は付けない。中身は `infra/iam-roles.yaml` が正本。
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "BootstrapStack",
-      "Effect": "Allow",
-      "Action": [
-        "cloudformation:CreateChangeSet",
-        "cloudformation:DescribeChangeSet",
-        "cloudformation:ExecuteChangeSet",
-        "cloudformation:DeleteChangeSet",
-        "cloudformation:DescribeStacks",
-        "cloudformation:DescribeStackEvents",
-        "cloudformation:DescribeStackResources",
-        "cloudformation:GetTemplate"
-      ],
-      "Resource": "arn:aws:cloudformation:ap-northeast-1:<ACCOUNT_ID>:stack/lazy-home-bootstrap/*"
-    },
-    {
-      "Sid": "FailedAppStackCleanup",
-      "Effect": "Allow",
-      "Action": [
-        "cloudformation:DeleteStack",
-        "cloudformation:DescribeStacks"
-      ],
-      "Resource": "arn:aws:cloudformation:ap-northeast-1:<ACCOUNT_ID>:stack/lazy-home/*"
-    },
-    {
-      "Sid": "CloudFormationRead",
-      "Effect": "Allow",
-      "Action": [
-        "cloudformation:GetTemplateSummary",
-        "cloudformation:ValidateTemplate"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "GitHubOidcProvider",
-      "Effect": "Allow",
-      "Action": [
-        "iam:CreateOpenIDConnectProvider",
-        "iam:DeleteOpenIDConnectProvider",
-        "iam:GetOpenIDConnectProvider",
-        "iam:TagOpenIDConnectProvider",
-        "iam:UntagOpenIDConnectProvider",
-        "iam:UpdateOpenIDConnectProviderThumbprint",
-        "iam:AddClientIDToOpenIDConnectProvider",
-        "iam:RemoveClientIDFromOpenIDConnectProvider"
-      ],
-      "Resource": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com"
-    },
-    {
-      "Sid": "DeployRole",
-      "Effect": "Allow",
-      "Action": [
-        "iam:CreateRole",
-        "iam:DeleteRole",
-        "iam:GetRole",
-        "iam:UpdateRole",
-        "iam:TagRole",
-        "iam:UntagRole",
-        "iam:PutRolePolicy",
-        "iam:GetRolePolicy",
-        "iam:DeleteRolePolicy",
-        "iam:ListRolePolicies",
-        "iam:ListAttachedRolePolicies"
-      ],
-      "Resource": "arn:aws:iam::<ACCOUNT_ID>:role/github-actions-lazy-home-deploy"
-    },
-    {
-      "Sid": "WakeFunctionBoundary",
-      "Effect": "Allow",
-      "Action": [
-        "iam:CreatePolicy",
-        "iam:DeletePolicy",
-        "iam:GetPolicy",
-        "iam:GetPolicyVersion",
-        "iam:ListPolicyVersions",
-        "iam:ListEntitiesForPolicy",
-        "iam:CreatePolicyVersion",
-        "iam:DeletePolicyVersion",
-        "iam:TagPolicy",
-        "iam:UntagPolicy"
-      ],
-      "Resource": "arn:aws:iam::<ACCOUNT_ID>:policy/lazy-home-wake-function-boundary"
-    },
-    {
-      "Sid": "LazyHomeParameters",
-      "Effect": "Allow",
-      "Action": [
-        "ssm:PutParameter",
-        "ssm:GetParameter",
-        "ssm:AddTagsToResource"
-      ],
-      "Resource": "arn:aws:ssm:ap-northeast-1:<ACCOUNT_ID>:parameter/lazy-home/*"
-    },
-    {
-      "Sid": "ConsoleListing",
-      "Effect": "Allow",
-      "Action": [
-        "iam:ListOpenIDConnectProviders",
-        "iam:ListRoles",
-        "ssm:DescribeParameters"
-      ],
-      "Resource": "*"
-    }
-  ]
-}
+### 0.1 ロールのスタックをデプロイする（最初の一度と、ロールの権限を変えるときだけ）
+
+ロールのスタック `lazy-home-iam-roles` は、作業用ロール・閲覧用ロール自身と、`lazy-home` ユーザーに付く権限を含む。作業用ロールに自分の権限を広げさせないため、このスタックだけはルートユーザーでデプロイする（AWS コンソールの CloudShell で、`infra/iam-roles.yaml` をアップロードして実行する）。
+
+```bash
+aws cloudformation deploy \
+  --region ap-northeast-1 \
+  --stack-name lazy-home-iam-roles \
+  --template-file iam-roles.yaml \
+  --capabilities CAPABILITY_NAMED_IAM
 ```
+
+作られるもの:
+
+- 作業用ロール `lazy-home-operator`：`lazy-home` ユーザーが MFA 付きでだけ引き受けられる。セッションは最長 1 時間
+- 閲覧用ロール `lazy-home-viewer`：`ViewOnlyAccess` に加え、`/lazy-home/*` の SSM の値を読む操作を明示的に拒否している。引き受けの条件は作業用ロールと同じ
+- マネージドポリシー `lazy-home-iam-roles-user`：`lazy-home` ユーザーに付く。作業用ロール・閲覧用ロールを引き受ける権限と、自分の MFA デバイスの管理（無効化・削除は MFA 付きのサインインからだけ）
+
+`SignInLocalDevelopmentAccess` はこのスタックの外で `lazy-home` ユーザーに付けてある。外さない。
+
+ロールを削除して作り直したときは、手元の CLI が保存している古いロールの一時認証情報（`~/.aws/cli/cache`）が使えなくなり、`InvalidClientTokenId` になる。`rm -rf ~/.aws/cli/cache` で消すか、1 時間待つ。
+
+### 0.2 CLI の設定（手元で一度だけ）
+
+`~/.aws/config` に、作業用ロールを引き受けるプロファイルを足す。`source_profile` には、`aws login` でサインインするプロファイル（`login_session` があるもの）を書く。
+
+```ini
+[profile lazy-home-operator]
+role_arn = arn:aws:iam::<ACCOUNT_ID>:role/lazy-home-operator
+source_profile = default
+region = ap-northeast-1
+
+[profile lazy-home-viewer]
+role_arn = arn:aws:iam::<ACCOUNT_ID>:role/lazy-home-viewer
+source_profile = default
+region = ap-northeast-1
+```
+
+コンソールでは、`lazy-home` でサインイン（MFA を通す）したあと、右上のメニューの「ロールの切り替え」でアカウント ID とロール名（`lazy-home-viewer` か `lazy-home-operator`）を入れて切り替える。
+
+### 0.3 作業を始めるとき
+
+```bash
+aws login                                   # ブラウザで lazy-home としてサインインする（MFA を通す）
+export AWS_PROFILE=lazy-home-operator
+aws sts get-caller-identity                 # Arn が assumed-role/lazy-home-operator/... になっていること
+```
+
+以降の節のコマンドは、この状態で実行する。作業が終わったらシェルを閉じる（ロールのセッションは 1 時間で切れる）。
 
 - SecureString は既定のキー（`aws/ssm`）で暗号化するので、KMS の権限は要らない。
 - `ssm:GetParameter` は、あとで合言葉を AwakeSync に入れるときに値を確かめるためのもの。
 - `iam:ListEntitiesForPolicy` は、CloudFormation が権限境界のポリシーを読み取る・更新する・削除する（失敗時のロールバックを含む）ときに使う。抜けていると、ロールバックで境界のポリシーを消せずスタックが `UPDATE_ROLLBACK_FAILED` になる。
-- このポリシーは対象をデプロイ用ロール 1 つに絞っているが、それでも強い。ロールを作り（信頼ポリシーはこのとき決まる）、インラインポリシーを付けられるので、その気になれば自分が引き受けられるロールを作って権限を広げられる。CloudFormation は呼び出し元の権限でロールを作るため、これより弱くはできない。だから作業が終わったらすぐ 7 節で外す。
-- 信頼ポリシーの更新（`iam:UpdateAssumeRolePolicy`）は初回の作成には要らないので入れていない。リポジトリ名やブランチを変えて 2 節を流し直すときだけ、一時的に足す。
+- 作業用ロールの権限は対象をデプロイ用ロールなどに絞っているが、それでも強い。ロールを作り（信頼ポリシーはこのとき決まる）、インラインポリシーを付けられるので、その気になれば自分が引き受けられるロールを作って権限を広げられる。CloudFormation は呼び出し元の権限でロールを作るため、これより弱くはできない。だから常時の権限にはせず、MFA 付きでロールを引き受けたときだけ使えるようにしている。
+- 信頼ポリシーの更新（`iam:UpdateAssumeRolePolicy`）は初回の作成には要らないので入れていない。リポジトリ名やブランチを変えて 2 節を流し直すときだけ、ルートユーザーで `infra/iam-roles.yaml` に一時的に足して 0.1 節を流し、終わったら戻す。
 
 ## 1. 手動で作った OIDC プロバイダがあれば削除する
 
@@ -267,4 +210,6 @@ aws cloudformation wait stack-delete-complete --region ap-northeast-1 --stack-na
 
 ## 7. 後片付け
 
-0 節で作業用の IAM ユーザーに付けたポリシーを外す。以降のデプロイは GitHub Actions がデプロイ用ロールで行うので、作業用ユーザーに権限を残しておく必要はない。準備用スタックを更新するとき（2 節）や SSM の値を変えるときだけ、また一時的に付ける。
+権限の付け外しはないので、後片付けは要らない。作業用ロールのセッションは 1 時間で切れる。以降のデプロイは GitHub Actions がデプロイ用ロールで行う。準備用スタックを更新するとき（2 節）や SSM の値を変えるときは、0.3 節の手順で作業用ロールを引き受けてから行う。
+
+ルートユーザーを使うのは、ロールのスタック `lazy-home-iam-roles` を更新するとき（0.1 節）と、ルートユーザーにしかできない作業のときだけ。
