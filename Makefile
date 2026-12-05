@@ -2,8 +2,10 @@
 COMPOSE ?= docker compose
 # --build: Dockerfile を変えたら次の実行で作り直す（変わっていなければキャッシュで済む）。
 DEV := $(COMPOSE) run --rm --build dev
+# make audit で引き受ける監査用ロールのプロファイル（docs/security-checks.md）。
+AUDIT_PROFILE ?= lazy-home-audit
 
-.PHONY: test lint fmt shell
+.PHONY: test lint fmt shell audit
 
 ## test: 全パッケージのテスト（レースディテクタとカバレッジ付き）
 test:
@@ -20,3 +22,11 @@ fmt:
 ## shell: 開発用コンテナのシェルに入る
 shell:
 	$(DEV) bash
+
+## audit: AWS の設定チェックを詳細付きで実行する（先に aws login。監査用ロールで読み取りだけを行う）
+# 一時認証情報は環境変数でコンテナに渡す（コマンドラインに値を出さない）。
+audit:
+	@eval "$$(aws configure export-credentials --profile $(AUDIT_PROFILE) --format env)" && \
+		$(COMPOSE) run --rm --build \
+		-e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN -e AWS_REGION=ap-northeast-1 \
+		dev go run ./cmd/audit -detail

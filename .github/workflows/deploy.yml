@@ -9,6 +9,8 @@ on:
     branches: [master]
     paths:
       - "cmd/**"
+      # 監査プログラム（security.yml から動かす）は Lambda に含まれないので、変わってもデプロイしない。
+      - "!cmd/audit/**"
       - "internal/**"
       - "go.mod"
       - "go.sum"
