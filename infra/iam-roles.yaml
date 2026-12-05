@@ -106,6 +106,7 @@ Resources:
                   - iam:GetPolicy
                   - iam:GetPolicyVersion
                   - iam:ListPolicyVersions
+                  - iam:ListEntitiesForPolicy
                   - iam:CreatePolicyVersion
                   - iam:DeletePolicyVersion
                   - iam:TagPolicy
