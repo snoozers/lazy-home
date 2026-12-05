@@ -12,7 +12,7 @@ import (
 // AnalyzerAPI は *accessanalyzer.Client が満たす、アナライザーと検出結果を列挙するインターフェース。
 type AnalyzerAPI interface {
 	accessanalyzer.ListAnalyzersAPIClient
-	accessanalyzer.ListFindingsV2APIClient
+	accessanalyzer.ListFindingsAPIClient
 }
 
 // checkAccessAnalyzer は、アカウント単位の IAM Access Analyzer（外部アクセス）が有効で、
@@ -30,7 +30,7 @@ func checkAccessAnalyzer(api AnalyzerAPI) Check {
 		}
 
 		var found []Finding
-		p := accessanalyzer.NewListFindingsV2Paginator(api, &accessanalyzer.ListFindingsV2Input{
+		p := accessanalyzer.NewListFindingsPaginator(api, &accessanalyzer.ListFindingsInput{
 			AnalyzerArn: aws.String(arn),
 			Filter: map[string]aatypes.Criterion{
 				"status": {Eq: []string{string(aatypes.FindingStatusActive)}},

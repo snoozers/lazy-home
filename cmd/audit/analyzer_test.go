@@ -12,7 +12,7 @@ import (
 
 type fakeAnalyzer struct {
 	analyzers   []aatypes.AnalyzerSummary
-	findings    []aatypes.FindingSummaryV2
+	findings    []aatypes.FindingSummary
 	listErr     error
 	findingsErr error
 	gotFilter   map[string]aatypes.Criterion
@@ -22,9 +22,9 @@ func (f *fakeAnalyzer) ListAnalyzers(context.Context, *accessanalyzer.ListAnalyz
 	return &accessanalyzer.ListAnalyzersOutput{Analyzers: f.analyzers}, f.listErr
 }
 
-func (f *fakeAnalyzer) ListFindingsV2(_ context.Context, in *accessanalyzer.ListFindingsV2Input, _ ...func(*accessanalyzer.Options)) (*accessanalyzer.ListFindingsV2Output, error) {
+func (f *fakeAnalyzer) ListFindings(_ context.Context, in *accessanalyzer.ListFindingsInput, _ ...func(*accessanalyzer.Options)) (*accessanalyzer.ListFindingsOutput, error) {
 	f.gotFilter = in.Filter
-	return &accessanalyzer.ListFindingsV2Output{Findings: f.findings}, f.findingsErr
+	return &accessanalyzer.ListFindingsOutput{Findings: f.findings}, f.findingsErr
 }
 
 func analyzer(arn string, status aatypes.AnalyzerStatus) aatypes.AnalyzerSummary {
@@ -58,7 +58,7 @@ func TestCheckAccessAnalyzer(t *testing.T) {
 		},
 		{
 			name: "active findings are reported",
-			fake: &fakeAnalyzer{analyzers: active, findings: []aatypes.FindingSummaryV2{
+			fake: &fakeAnalyzer{analyzers: active, findings: []aatypes.FindingSummary{
 				{Resource: aws.String("arn:aws:s3:::bucket"), ResourceType: aatypes.ResourceTypeAwsS3Bucket},
 			}},
 			want: []string{"arn:aws:s3:::bucket"},
