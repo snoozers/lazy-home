@@ -45,6 +45,8 @@ aws cloudformation deploy \
 
 `SignInLocalDevelopmentAccess` はこのスタックの外で `lazy-home` ユーザーに付けてある。外さない。
 
+ロールを削除して作り直したときは、手元の CLI が保存している古いロールの一時認証情報（`~/.aws/cli/cache`）が使えなくなり、`InvalidClientTokenId` になる。`rm -rf ~/.aws/cli/cache` で消すか、1 時間待つ。
+
 ### 0.2 CLI の設定（手元で一度だけ）
 
 `~/.aws/config` に、作業用ロールを引き受けるプロファイルを足す。`source_profile` には、`aws login` でサインインするプロファイル（`login_session` があるもの）を書く。
