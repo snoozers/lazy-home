@@ -302,7 +302,7 @@ func TestHandle_NonAlarmMessage_IsForwarded(t *testing.T) {
 	longBody := strings.Repeat("あ", maxForwardRunes+100)
 
 	// Act
-	err := f.handler.Handle(context.Background(), snsEvent("AWS Budgets: lazy-home has exceeded your alert threshold", longBody))
+	err := f.handler.Handle(context.Background(), snsEvent("lazy-home test message", longBody))
 
 	// Assert
 	if err != nil {
@@ -315,7 +315,7 @@ func TestHandle_NonAlarmMessage_IsForwarded(t *testing.T) {
 		t.Fatalf("送信数 = %d, want 1", len(f.notifier.sent))
 	}
 	text := f.notifier.sent[0].text
-	if !strings.Contains(text, "AWS Budgets") {
+	if !strings.Contains(text, "lazy-home test message") {
 		t.Errorf("件名がありません: %s", text)
 	}
 	if n := len([]rune(text)); n > maxForwardRunes+200 {

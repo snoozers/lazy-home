@@ -54,15 +54,15 @@ Resources:
 
   # ---- 攻撃の検知と対処（仕様は docs/requirements.md「8. 攻撃の検知と対処」）----
 
-  # 通知先。メールの購読は手動で登録する（アドレスをリポジトリに置かない）。#5 の Budgets もここに送る。
+  # 通知先。メールの購読は手動で登録する（アドレスをリポジトリに置かない）。
   # 中身はアラームの名前と閾値だけで秘密を含まないため、KMS での暗号化はしない
-  # （AWS 管理キーは CloudWatch と Budgets から使えず、カスタマー管理キーは月 1 USD かかる）。
+  # （AWS 管理キーは CloudWatch から使えず、カスタマー管理キーは月 1 USD かかる）。
   AlertTopic:
     Type: AWS::SNS::Topic
     Properties:
       TopicName: lazy-home-alerts
 
-  # トピックのポリシーを置くと既定のポリシー（アカウント全体に許可）が置き換わる。送信を許すのはアラームと Budgets だけにする。
+  # トピックのポリシーを置くと既定のポリシー（アカウント全体に許可）が置き換わる。送信を許すのは CloudWatch アラームだけにする。
   AlertTopicPolicy:
     Type: AWS::SNS::TopicPolicy
     Properties:
@@ -71,12 +71,10 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - Sid: AllowAlarmsAndBudgets
+          - Sid: AllowAlarms
             Effect: Allow
             Principal:
-              Service:
-                - cloudwatch.amazonaws.com
-                - budgets.amazonaws.com
+              Service: cloudwatch.amazonaws.com
             Action: sns:Publish
             Resource: !Ref AlertTopic
             Condition:
@@ -196,5 +194,5 @@ Outputs:
     Description: AwakeSync の Rest-API 自動化に設定する URL
     Value: !Sub https://${WakeHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/wake
   AlertTopicArn:
-    Description: 通知先の SNS トピック（メールの購読の登録と、#5 の Budgets の通知先に使う）
+    Description: 通知先の SNS トピック（メールの購読の登録に使う）
     Value: !Ref AlertTopic

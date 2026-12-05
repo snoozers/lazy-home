@@ -19,7 +19,7 @@ import (
 const (
 	// alarmStateAlarm は CloudWatch アラームが「超えた」状態に変わったことを表す。
 	alarmStateAlarm = "ALARM"
-	// maxForwardRunes はアラーム以外の通知（Budgets など）を LINE に転送するときの本文の上限。
+	// maxForwardRunes はアラーム以外の通知（手で送った確認用のメッセージなど）を LINE に転送するときの本文の上限。
 	// LINE の上限（5000 文字）より十分短くし、件名などを足しても収まるようにする。
 	maxForwardRunes = 1000
 	// stoppedConcurrency は起床 Lambda に設定する予約同時実行数。0 にすると一切実行されない。
