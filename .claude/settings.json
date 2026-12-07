@@ -1,6 +1,16 @@
 {
+  "extraKnownMarketplaces": {
+    "cursor-plugins": {
+      "source": {
+        "source": "github",
+        "repo": "cursor/plugins"
+      },
+      "autoUpdate": true
+    }
+  },
   "enabledPlugins": {
-    "harness@claude-code-harness-marketplace": true
+    "harness@claude-code-harness-marketplace": true,
+    "pstack@cursor-plugins": true
   },
   "permissions": {
     "deny": [
