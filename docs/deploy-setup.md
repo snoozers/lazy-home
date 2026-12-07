@@ -1,6 +1,6 @@
 # デプロイの準備（AWS 側で一度だけ行う作業）
 
-起床 API は GitHub Actions（`.github/workflows/deploy.yml`）から AWS にデプロイする。GitHub Actions は OIDC で IAM ロールを引き受けるので、長期のアクセスキーは作らない。この手順は Plans.md のタスク 2.3 でユーザーが行う。
+起床 API は GitHub Actions（`.github/workflows/deploy.yml`）から AWS にデプロイする。GitHub Actions は OIDC で IAM ロールを引き受けるので、長期のアクセスキーは作らない。この手順はユーザーが行う。
 
 - リージョン: `ap-northeast-1`
 - スタックは 3 つに分ける。

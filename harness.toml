@@ -4,7 +4,7 @@
 [project]
 name = "lazy-home"
 version = "0.1.0"
-description = "Smart-home automation (SwitchBot / Sesame / LINE). Legacy Python system removed; Go rewrite pending requirements."
+description = "スマートホーム自動化（SwitchBot / SESAME / LINE）。Go + AWS Lambda（SAM）で稼働中: 起床 API、攻撃の検知と自動停止、週 1 回の AWS 監査。玄関の施錠・解錠と外出は未着手。"
 
 [agent]
 # default = "security-reviewer"
