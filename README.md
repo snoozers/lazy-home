@@ -8,7 +8,7 @@
 旧システム（Python / AWS SAM）は撤去しました。要件を定義し直して Go で作り直す予定です。旧システムのコードはコミット `7d88ca2` 以前の履歴にあります。
 
 ## security
-セキュリティチェックは週 1 回自動で動き、問題があれば `security` ラベルの Issue で知らせます。領域ごとの仕組みと対応の手順は [docs/security-checks.md](./docs/security-checks.md) を参照してください。
+セキュリティチェックは週 1 回自動で動き、問題があれば非公開の snoozers/external-brain に `security` ラベルの Issue で知らせます。領域ごとの仕組みと対応の手順は [docs/security-checks.md](./docs/security-checks.md) を参照してください。
 
 ## introduction
 - [Qiita 【夢】スマートホーム化を始めた 〜寝起き編〜](https://qiita.com/snoozers/items/2082c6803a03e8c7c948)（旧システムの紹介記事）
