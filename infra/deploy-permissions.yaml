@@ -1,0 +1,178 @@
+# デプロイに使う IAM ロールの権限を「不足なし・過剰なし」に保つための設定。tools/permcheck が読む（docs/deploy-permissions.md）。
+#
+# 必要な権限 = スタックの各リソースの種類のハンドラー（create / read / update / delete）の権限（cfn-lint 同梱のリソーススキーマ）
+#            + テンプレートから外したリソースの read / delete の権限（--base-ref で前のテンプレートと比べたとき）
+#            + tooling（sam deploy や CloudFormation 自身が呼ぶ権限）
+#            - exclusions（使っていないプロパティのための権限など）
+# ロールの権限がこれより少なければ「不足」、多ければ「過剰」として CI が失敗する。
+#
+# exclusions の書き方（どれも reason が必須）:
+#   unless_property: そのプロパティを使うリソースがあれば、除外が効かなくなる（= 必要な権限に戻る）
+#   unless_changed:  前のテンプレートからそのプロパティが変わったら、除外が効かなくなる
+#   never:           必要でも与えない。ロールに与えていたら過剰としてエラーにする
+#   （条件なし）     スキーマにはあるが要らないことを確かめたもの。確かめた方法を reason に書く
+# broad_resources: リソースを ARN で絞れる操作を、理由があって Resource: "*" で与えるもの。
+
+region: ap-northeast-1
+checks:
+  - name: app-deploy
+    role: {template: infra/bootstrap.yaml, resource: DeployRole, stack: lazy-home-bootstrap}
+    stacks:
+      - {name: lazy-home, template: template.yaml}
+    # リソースの名前から ARN を作り、その ARN に許可があるかも確かめる（名前を変えたのにポリシーを直し忘れた、を防ぐ）。
+    # name_property が無いリソースは CloudFormation が付ける名前（スタック名-論理ID-*）で判定する。
+    arns:
+      AWS::Logs::LogGroup:
+        service: logs
+        name_property: LogGroupName
+        arns:
+          - "arn:{partition}:logs:{region}:{account}:log-group:{name}"
+          - "arn:{partition}:logs:{region}:{account}:log-group:{name}:*"
+      AWS::Lambda::Function:
+        service: lambda
+        name_property: FunctionName
+        arns: ["arn:{partition}:lambda:{region}:{account}:function:{name}"]
+      AWS::IAM::Role:
+        service: iam
+        name_property: RoleName
+        arns: ["arn:{partition}:iam::{account}:role/{name}"]
+      AWS::SNS::Topic:
+        service: sns
+        name_property: TopicName
+        arns:
+          - "arn:{partition}:sns:{region}:{account}:{name}"
+          # 購読の操作（Unsubscribe など）は購読の ARN（トピックの ARN:ID）で判定される。
+          - "arn:{partition}:sns:{region}:{account}:{name}:*"
+      AWS::CloudWatch::Alarm:
+        service: cloudwatch
+        name_property: AlarmName
+        arns: ["arn:{partition}:cloudwatch:{region}:{account}:alarm:{name}"]
+
+    tooling:
+      # 呼び出しは SAM CLI 1.174.1 の samcli/lib/deploy/deployer.py で確かめた（sam deploy は変更セットで更新する）。
+      - reason: sam deploy がスタックの状態の確認、変更セットの作成・待機・実行、イベントの表示に使う。deploy.yml の出力の表示も DescribeStacks
+        actions:
+          - cloudformation:DescribeStacks
+          - cloudformation:GetTemplateSummary
+          - cloudformation:CreateChangeSet
+          - cloudformation:DescribeChangeSet
+          - cloudformation:ExecuteChangeSet
+          - cloudformation:DescribeStackEvents
+      - reason: タグ（project=lazy-home）付きで変更セットを作ると確かめられる（サービス認可リファレンスの CreateChangeSet）
+        actions: [cloudformation:TagResource, cloudformation:UntagResource]
+      - reason: deploy.yml のデプロイ前の確認で、準備用スタック（このロール自身を含む）がリポジトリのとおりにデプロイ済みかを読む
+        actions: [cloudformation:GetTemplate]
+      # SAM CLI 1.174.1 の samcli/lib/package/s3_uploader.py: HeadObject（同じ中身があれば上げない）と PutObject だけを呼ぶ。
+      # Lambda のコードは CloudFormation 経由で呼び出し元の権限で読まれる（s3:GetObject は Lambda::Function のスキーマにもある）。
+      - reason: sam deploy --resolve-s3 が成果物（コードとテンプレート）を SAM の管理バケットに上げる
+        actions: [s3:PutObject, s3:GetObject]
+      - reason: スタックのタグを付け外しするとき CloudFormation が今のタグを読む（スキーマに無いが、2026-12-05 に実際に権限エラーになった。コミット 38e8d5a）
+        actions: [iam:ListRoleTags]
+      - reason: >-
+          CloudFormation の事前検証（名前付きリソースの名前の衝突の検出）が既存のトピックを一覧すると推定（2026-12 の #6 で追加。
+          スキーマでは list ハンドラーだけにある）。不要と確かめられたら外す
+        actions: [sns:ListTopics]
+
+    broad_resources:
+      - reason: >-
+          CloudFormation の事前検証（名前の衝突の検出）とアラームの読み取りで、名前を指定せずに一覧すると推定（#6 で "*" にした）。
+          アラームの ARN に絞れるかは未確認
+        actions: [cloudwatch:DescribeAlarms]
+
+    exclusions:
+      # ---- AWS::Lambda::Function ----
+      - type: AWS::Lambda::Function
+        unless_property: [VpcConfig]
+        reason: 関数を VPC に入れない（.checkov.yaml の CKV_AWS_117）。VPC の設定の確認と、削除時のネットワークインターフェースの確認にだけ使う
+        actions: [ec2:DescribeSecurityGroups, ec2:DescribeSubnets, ec2:DescribeVpcs, ec2:DescribeNetworkInterfaces]
+      - type: AWS::Lambda::Function
+        unless_property: [KmsKeyArn]
+        reason: 環境変数の暗号化にカスタマー管理キーを使わない（.checkov.yaml の CKV_AWS_173）
+        actions: [kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey]
+      - type: AWS::Lambda::Function
+        unless_property: [FileSystemConfigs]
+        reason: EFS / S3 Files をマウントしない
+        actions: [elasticfilesystem:DescribeMountTargets, s3files:ListMountTargets]
+      - type: AWS::Lambda::Function
+        unless_property: [PackageType]
+        reason: コンテナイメージではなく zip で配る（PackageType を書かない = Zip）
+        actions: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+      - type: AWS::Lambda::Function
+        unless_property: [Code.S3ObjectVersion]
+        reason: SAM は成果物をオブジェクトのバージョンを指定せずに参照する
+        actions: [s3:GetObjectVersion]
+      - type: AWS::Lambda::Function
+        unless_property: [CodeSigningConfigArn]
+        reason: コード署名を使わない（設定を読む GetFunctionCodeSigningConfig は read で要るので残す）
+        actions: [lambda:GetCodeSigningConfig, lambda:PutFunctionCodeSigningConfig, lambda:DeleteFunctionCodeSigningConfig]
+      - type: AWS::Lambda::Function
+        unless_property: [Layers]
+        reason: レイヤーを使わない
+        actions: [lambda:GetLayerVersion]
+      - type: AWS::Lambda::Function
+        unless_property: [RuntimeManagementConfig]
+        reason: ランタイムの更新方法を変えない（読む GetRuntimeManagementConfig は read で要るので残す）
+        actions: [lambda:PutRuntimeManagementConfig]
+      - type: AWS::Lambda::Function
+        unless_property: [RecursiveLoop]
+        reason: 再帰ループの検出の設定を変えない（読む GetFunctionRecursionConfig は read で要るので残す）
+        actions: [lambda:PutFunctionRecursionConfig]
+      - type: AWS::Lambda::Function
+        unless_property: [CapacityProviderConfig]
+        reason: Lambda Managed Instances を使わない
+        actions: [lambda:PassCapacityProvider, lambda:PutFunctionScalingConfig]
+      - type: AWS::Lambda::Function
+        unless_property: [PublishToLatestPublished]
+        reason: バージョンを発行しない
+        actions: [lambda:PublishVersion]
+
+      # ---- AWS::IAM::Role（SAM が作る関数のロール）----
+      - type: AWS::IAM::Role
+        unless_changed: [AssumeRolePolicyDocument]
+        reason: 信頼ポリシーは SAM が決めたもので変わらない。変えるときは、その PR で一時的に許可を足す
+        actions: [iam:UpdateAssumeRolePolicy]
+      - type: AWS::IAM::Role
+        unless_changed: [Description]
+        reason: 関数のロールに説明を付けない
+        actions: [iam:UpdateRoleDescription]
+      - type: AWS::IAM::Role
+        never: true
+        reason: 関数のロールから権限境界を外させない（外すとデプロイが失敗するのが意図どおり。infra/bootstrap.yaml の WakeFunctionRoleGrantWithinBoundary）
+        actions: [iam:DeleteRolePermissionsBoundary]
+
+      # ---- AWS::Logs::LogGroup ----
+      - type: AWS::Logs::LogGroup
+        unless_property: [KmsKeyId]
+        reason: ロググループを KMS で暗号化しない（.checkov.yaml の CKV_AWS_158）
+        actions: [logs:AssociateKmsKey, logs:DisassociateKmsKey]
+      - type: AWS::Logs::LogGroup
+        unless_property: [DataProtectionPolicy]
+        reason: データ保護ポリシーを設定しない
+        actions: [logs:PutDataProtectionPolicy, logs:GetDataProtectionPolicy, logs:DeleteDataProtectionPolicy]
+      - type: AWS::Logs::LogGroup
+        unless_property: [FieldIndexPolicies]
+        reason: フィールドインデックスを使わない
+        actions: [logs:PutIndexPolicy, logs:DeleteIndexPolicy, logs:DescribeIndexPolicies]
+      - type: AWS::Logs::LogGroup
+        unless_property: [ResourcePolicyDocument]
+        reason: ロググループにリソースポリシーを付けない
+        actions: [logs:PutResourcePolicy, logs:DeleteResourcePolicy, logs:DescribeResourcePolicies]
+      - type: AWS::Logs::LogGroup
+        unless_property: [BearerTokenAuthenticationEnabled]
+        reason: ベアラートークン認証を使わない
+        actions: [logs:PutBearerTokenAuthentication]
+      - type: AWS::Logs::LogGroup
+        unless_property: [DeletionProtectionEnabled]
+        reason: 削除保護を設定しない
+        actions: [logs:PutLogGroupDeletionProtection]
+      - type: AWS::Logs::LogGroup
+        reason: >-
+          ログの配信（Firehose / S3）用で、どのプロパティにも対応しない。s3:REST.PUT.OBJECT は IAM の操作名ではない（スキーマの誤記）。
+          これらが無いロールで 2 つのロググループの作成と更新に成功している（2026-12-05 のデプロイ 454f104）
+        actions: [logs:CreateLogDelivery, firehose:TagDeliveryStream, s3:REST.PUT.OBJECT]
+
+      # ---- AWS::SNS::Topic ----
+      - type: AWS::SNS::Topic
+        unless_property: [DataProtectionPolicy]
+        reason: データ保護ポリシーを設定しない（読む GetDataProtectionPolicy は read で要るので残す）
+        actions: [sns:PutDataProtectionPolicy]

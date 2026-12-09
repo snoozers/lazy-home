@@ -39,3 +39,19 @@ updates:
           - "*"
     commit-message:
       prefix: ci
+
+  # tools/permcheck の依存（cfn-lint のリソーススキーマ、SAM の変換）。requirements.txt はハッシュ付き（docs/deploy-permissions.md）。
+  # aws-sam-translator は deploy.yml の SAM CLI が使う版に合わせているので、SAM CLI を上げるときに手で上げる。
+  - package-ecosystem: pip
+    directory: /tools/permcheck
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: aws-sam-translator
+    commit-message:
+      prefix: chore

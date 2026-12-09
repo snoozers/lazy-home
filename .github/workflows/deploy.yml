@@ -50,16 +50,29 @@ jobs:
             go.mod
             go.sum
       - run: go test -race ./...
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --require-hashes --no-deps -r tools/permcheck/requirements.txt
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      # 準備用スタック（デプロイ用ロールの権限）がリポジトリのとおりにデプロイ済みかを、デプロイの前に確かめる。
+      # 手動での反映を忘れたまま進むと、CloudFormation の作成・ロールバックを待ってから権限不足で失敗するため（docs/deploy-permissions.md）。
+      - name: Check that the bootstrap stack is deployed
+        env:
+          PYTHONPATH: tools/permcheck
+        run: |
+          aws cloudformation get-template --stack-name lazy-home-bootstrap \
+            --query TemplateBody --output text > "$RUNNER_TEMP/bootstrap-deployed.yaml"
+          python -m permcheck deployed --repo infra/bootstrap.yaml --deployed "$RUNNER_TEMP/bootstrap-deployed.yaml"
       - uses: aws-actions/setup-sam@341eee193f458fa5aae5d52c94b0c5cf3a1c5a52 # v3
         with:
           use-installer: true
           # ci.yml の SAM CLI のバージョンと合わせる。
           version: 1.174.1
       - run: sam build
-      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
       # --tags はスタックに付け、CloudFormation がタグを付けられるリソースすべてに広げる。
       # 予算 LazyHome はこのタグで lazy-home の費用だけを集計している（docs/requirements.md 6.4）。
       - run: >-
