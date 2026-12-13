@@ -31,7 +31,7 @@ func main() {
 
 	handler := NewHandler(
 		loader,
-		func(cfg config.Config) SceneExecutor {
+		func(cfg config.Config) SwitchBot {
 			return switchbot.NewClient(cfg.SwitchBotToken, cfg.SwitchBotSecret)
 		},
 		func(cfg config.Config) Notifier {

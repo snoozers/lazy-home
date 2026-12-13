@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >-
-  lazy-home 起床 API（POST /wake）。AwakeSync のアラームから呼ばれ、SwitchBot のシーンでカーテンを開ける。
+  lazy-home 起床 API（POST /wake）。AwakeSync のアラームから呼ばれ、室温に応じてエアコンをつけてから、SwitchBot のシーンでカーテンを開ける。
   あわせて、API へのリクエストの急増を検知して通知し、自動で止める仕組み（仕様は「8. 攻撃の検知と対処」）を置く。
   仕様は docs/requirements.md「7. 起床 API（A-2）の仕様」。秘密は SSM Parameter Store（/lazy-home/*）に置き、このテンプレートには書かない。
 
@@ -32,8 +32,8 @@ Resources:
       Architectures:
         - arm64
       MemorySize: 128
-      # SwitchBot と LINE のクライアントはそれぞれ 10 秒で打ち切る。両方を待てるよう、HTTP API の上限（30 秒）より短い範囲で長めに取る。
-      Timeout: 25
+      # エアコンの操作は全体で 5 秒、カーテンのシーンと LINE はそれぞれ 10 秒で打ち切る。全部を待てるよう、HTTP API の上限（30 秒）より短い範囲で長めに取る。
+      Timeout: 29
       LoggingConfig:
         LogGroup: !Ref WakeLogGroup
       # 関数のロールが持てる権限の上限。infra/bootstrap.yaml の WakeFunctionBoundary で作る。

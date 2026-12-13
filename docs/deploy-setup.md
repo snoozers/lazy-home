@@ -166,7 +166,7 @@ gh variable set AWS_DEPLOY_ROLE_ARN \
 
 画面で登録する場合は、リポジトリの Settings → Secrets and variables → Actions → Variables。
 
-## 4. SSM に秘密を登録する（仕様 7.3 の 6 つ）
+## 4. SSM に秘密を登録する（仕様 7.3）
 
 すべて SecureString で、暗号化のキーは既定（AWS マネージドキー `aws/ssm`）のままにする。既定のキーなら Lambda のロールに KMS の権限を足さなくてよい。
 
@@ -178,6 +178,13 @@ gh variable set AWS_DEPLOY_ROLE_ARN \
 | `/lazy-home/switchbot/curtain-open-scene-id` | カーテンを開けるシーンの ID（下の 5 で調べる） |
 | `/lazy-home/line/channel-access-token` | LINE のチャネルアクセストークン |
 | `/lazy-home/line/user-id` | 通知先の LINE ユーザー ID |
+
+起床前にエアコンをつける（仕様 7.4）なら、次の 2 つも登録する（下の 5.1 で調べる）。任意で、どちらかが無ければエアコンは操作せず、カーテンだけを開ける。
+
+| パラメータ名 | 中身 |
+|---|---|
+| `/lazy-home/switchbot/aircon-device-id` | エアコン（赤外線リモコン）のデバイス ID |
+| `/lazy-home/switchbot/thermometer-device-id` | 寝室の室温を測る機器（ハブ2・ハブ3・温湿度計）のデバイス ID |
 
 合言葉は十分に長いランダム文字列にする（例: `openssl rand -hex 32` の出力）。AwakeSync にも同じ値を入れる。
 
@@ -217,6 +224,15 @@ unset SB_TOKEN SB_SECRET sign
 シェルの履歴には残らないが、`openssl` と `curl` が動いている一瞬だけ、トークンとシークレットが同じ Mac の `ps` から見える。ほかの人が使っていない自分の Mac で実行する。
 
 返ってきた `body` の中から、目当ての `sceneName` の `sceneId` を `/lazy-home/switchbot/curtain-open-scene-id` に登録する。`statusCode` が 100 以外なら、トークンかシークレットが違う。
+
+### 5.1 エアコンと室温を測る機器のデバイス ID を調べる
+
+上と同じ手順で、URL を `https://api.switch-bot.com/v1.1/devices` にして呼ぶ。
+
+- エアコンは `body.infraredRemoteList` の中の `remoteType` が `Air Conditioner` のもの。その `deviceId` を `/lazy-home/switchbot/aircon-device-id` に登録する。
+- 室温は `body.deviceList` の中の、寝室にある `Hub 2`・`Hub 3`・`Meter` などのもの。その `deviceId` を `/lazy-home/switchbot/thermometer-device-id` に登録する。
+
+起床 Lambda は設定を実行環境が生きている間使い回すので、登録してもすぐには反映されないことがある。次のデプロイか、しばらく呼ばれずに実行環境が作り直されたときから効く。
 
 ## 6. 初回のデプロイ
 

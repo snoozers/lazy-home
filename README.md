@@ -9,7 +9,7 @@
 
 | 機能 | 状況 |
 |---|---|
-| 起床: AwakeSync（Apple Watch）に起こされる前に、SwitchBot でカーテンを開ける | 稼働中 |
+| 起床: AwakeSync（Apple Watch）に起こされる前に、室温に応じてエアコン（冷房・暖房）をつけ、SwitchBot でカーテンを開ける | カーテンは稼働中。エアコンはデバイス ID の登録待ち |
 | 攻撃の検知: 起床 API へのリクエストの急増を検知して LINE とメールに通知し、閾値を超えたら自動で止める | 稼働中 |
 | 定期セキュリティチェック: 依存・コード・IaC・AWS アカウントの設定を週 1 回確かめる | 稼働中 |
 | 玄関の施錠・解錠（SESAME）、外出時の家電オフ | 未着手 |
@@ -18,7 +18,7 @@
 
 ## architecture
 ```
-AwakeSync ──POST /wake──▶ API Gateway (HTTP API) ──▶ Lambda lazy-home-wake ──▶ SwitchBot API v1.1（カーテンを開けるシーン）
+AwakeSync ──POST /wake──▶ API Gateway (HTTP API) ──▶ Lambda lazy-home-wake ──▶ SwitchBot API v1.1（室温 → エアコン → カーテンを開けるシーン）
                                 │                          └─ 失敗したら LINE に通知
                                 ▼
                      CloudWatch アラーム ──▶ SNS lazy-home-alerts ──▶ Lambda lazy-home-guard（LINE に転送・自動停止）

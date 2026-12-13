@@ -19,8 +19,9 @@ import (
 const wakeTokenHeader = "x-lazy-home-token" //nolint:gosec // ヘッダ名であり秘密の値そのものではない
 
 const (
-	switchBotFailureMessage = "起床 API: カーテンを開けられませんでした（SwitchBot API の失敗）"
-	configFailureMessage    = "起床 API: 設定の読み込みに失敗しました"
+	switchBotFailureMessage      = "起床 API: カーテンを開けられませんでした（SwitchBot API の失敗）"
+	airConditionerFailureMessage = "起床 API: エアコンをつけられませんでした（室温の取得か SwitchBot API の失敗）"
+	configFailureMessage         = "起床 API: 設定の読み込みに失敗しました"
 )
 
 // ConfigLoader は起床 API の設定を読み込む。
@@ -38,18 +39,24 @@ type Notifier interface {
 	PushText(ctx context.Context, to, text string) error
 }
 
-// SceneExecutorFactory は設定から SceneExecutor を作る。
-type SceneExecutorFactory func(cfg config.Config) SceneExecutor
+// SwitchBot はカーテンのシーンとエアコンを操作する。
+type SwitchBot interface {
+	SceneExecutor
+	AirConditioner
+}
+
+// SwitchBotFactory は設定から SwitchBot を作る。
+type SwitchBotFactory func(cfg config.Config) SwitchBot
 
 // NotifierFactory は設定から Notifier を作る。
 type NotifierFactory func(cfg config.Config) Notifier
 
 // Handler は起床 API（POST /wake）のロジック本体。
 type Handler struct {
-	loader           ConfigLoader
-	newSceneExecutor SceneExecutorFactory
-	newNotifier      NotifierFactory
-	logger           *slog.Logger
+	loader       ConfigLoader
+	newSwitchBot SwitchBotFactory
+	newNotifier  NotifierFactory
+	logger       *slog.Logger
 
 	mu       sync.Mutex
 	cached   config.Config
@@ -57,12 +64,12 @@ type Handler struct {
 }
 
 // NewHandler は Handler を生成する。
-func NewHandler(loader ConfigLoader, newSceneExecutor SceneExecutorFactory, newNotifier NotifierFactory, logger *slog.Logger) *Handler {
+func NewHandler(loader ConfigLoader, newSwitchBot SwitchBotFactory, newNotifier NotifierFactory, logger *slog.Logger) *Handler {
 	return &Handler{
-		loader:           loader,
-		newSceneExecutor: newSceneExecutor,
-		newNotifier:      newNotifier,
-		logger:           logger,
+		loader:       loader,
+		newSwitchBot: newSwitchBot,
+		newNotifier:  newNotifier,
+		logger:       logger,
 	}
 }
 
@@ -86,15 +93,42 @@ func (h *Handler) Handle(ctx context.Context, req events.APIGatewayV2HTTPRequest
 		return unauthorizedResponse(), nil
 	}
 
-	executor := h.newSceneExecutor(cfg)
-	if err := executor.ExecuteScene(ctx, cfg.SwitchBotCurtainSceneID); err != nil {
+	sb := h.newSwitchBot(cfg)
+
+	// エアコンを先につけ、そのあとでカーテンを開ける（仕様 7.1）。エアコンの失敗ではカーテンを止めない。
+	aircon := h.startAirConditioner(ctx, sb, cfg)
+	var failures []string
+	if aircon == airConditionerFailed {
+		failures = append(failures, airConditionerFailureMessage)
+	}
+
+	if err := sb.ExecuteScene(ctx, cfg.SwitchBotCurtainSceneID); err != nil {
 		h.logger.ErrorContext(ctx, "wake: SwitchBot のシーン実行に失敗しました", "status", http.StatusBadGateway, "error", err.Error())
-		h.notifyBestEffort(ctx, cfg, switchBotFailureMessage)
+		h.notifyBestEffort(ctx, cfg, strings.Join(append([]string{switchBotFailureMessage}, failures...), "\n"))
 		return switchBotFailedResponse(), nil
 	}
 
-	h.logger.InfoContext(ctx, "wake: カーテンを開けました", "status", http.StatusOK, "result", "opened")
-	return openedResponse(), nil
+	if len(failures) > 0 {
+		h.notifyBestEffort(ctx, cfg, strings.Join(failures, "\n"))
+	}
+
+	h.logger.InfoContext(ctx, "wake: カーテンを開けました", "status", http.StatusOK, "result", "opened", "aircon", aircon)
+	return openedResponse(aircon), nil
+}
+
+// startAirConditioner は室温に応じてエアコンをつけ、応答の aircon に入れる値を返す。
+func (h *Handler) startAirConditioner(ctx context.Context, ac AirConditioner, cfg config.Config) string {
+	result, room, err := runAirConditioner(ctx, ac, cfg)
+	if err != nil {
+		h.logger.ErrorContext(ctx, "wake: エアコンの操作に失敗しました", "aircon", result, "error", err.Error())
+		return result
+	}
+	if result == airConditionerNotConfigured {
+		h.logger.InfoContext(ctx, "wake: エアコンのデバイス ID が未登録のため操作しません", "aircon", result)
+		return result
+	}
+	h.logger.InfoContext(ctx, "wake: 室温を確かめました", "aircon", result, "room_celsius", room)
+	return result
 }
 
 // loadConfig は設定をキャッシュしつつ読み込む。成功した設定だけをキャッシュし、
@@ -160,12 +194,12 @@ func switchBotFailedResponse() events.APIGatewayV2HTTPResponse {
 	return jsonResponse(http.StatusBadGateway, map[string]string{"error": "switchbot_failed"})
 }
 
-func openedResponse() events.APIGatewayV2HTTPResponse {
-	return jsonResponse(http.StatusOK, map[string]string{"result": "opened"})
+func openedResponse(aircon string) events.APIGatewayV2HTTPResponse {
+	return jsonResponse(http.StatusOK, map[string]string{"result": "opened", "aircon": aircon})
 }
 
-// jsonResponse は本文を JSON にして応答を組み立てる。呼び出し元は常に固定の
-// 静的な map を渡すため実運用でマーシャルが失敗することはないが、万一失敗した
+// jsonResponse は本文を JSON にして応答を組み立てる。呼び出し元は文字列だけの
+// map を渡すため実運用でマーシャルが失敗することはないが、万一失敗した
 // 場合でも空の JSON オブジェクトを返す（panic させない）。
 func jsonResponse(statusCode int, body map[string]string) events.APIGatewayV2HTTPResponse {
 	encoded, err := json.Marshal(body)
