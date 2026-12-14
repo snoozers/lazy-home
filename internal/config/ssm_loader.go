@@ -3,7 +3,6 @@ package config
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -15,20 +14,14 @@ type GetParametersAPI interface {
 	GetParameters(ctx context.Context, params *ssm.GetParametersInput, optFns ...func(*ssm.Options)) (*ssm.GetParametersOutput, error)
 }
 
-// requiredParamNames は Load が SSM から読み込む必須のパラメータ名の一覧。
-var requiredParamNames = []string{
+// paramNames は Load が SSM から読み込むパラメータ名の一覧。
+var paramNames = []string{
 	ParamWakeToken,
 	ParamSwitchBotToken,
 	ParamSwitchBotSecret,
 	ParamSwitchBotCurtainScene,
 	ParamLineChannelAccessToken,
 	ParamLineUserID,
-}
-
-// optionalParamNames は登録されていなくても失敗にしないパラメータ名の一覧（エアコン用）。
-var optionalParamNames = []string{
-	ParamSwitchBotAirConditioner,
-	ParamSwitchBotThermometer,
 }
 
 // SSMLoader は SSM Parameter Store（SecureString）から Config を読み込む。
@@ -41,14 +34,13 @@ func NewSSMLoader(client GetParametersAPI) *SSMLoader {
 	return &SSMLoader{client: client}
 }
 
-// Load は SSM から必須と任意のパラメータをまとめて取得し Config を組み立てる。
-// 任意のパラメータ（エアコン用）は、登録されていなくても失敗にしない。
+// Load は SSM から 6 つのパラメータをまとめて取得し Config を組み立てる。
 //
 // 失敗しても、取得できた範囲の値は Config に詰めて返す
 // （呼び出し側が LINE 通知だけでも試みられるようにするため）。
 func (l *SSMLoader) Load(ctx context.Context) (Config, error) {
 	out, err := l.client.GetParameters(ctx, &ssm.GetParametersInput{
-		Names:          append(append([]string{}, requiredParamNames...), optionalParamNames...),
+		Names:          paramNames,
 		WithDecryption: aws.Bool(true),
 	})
 	if err != nil {
@@ -57,8 +49,8 @@ func (l *SSMLoader) Load(ctx context.Context) (Config, error) {
 
 	cfg := buildConfig(out)
 
-	if n := countRequired(out.InvalidParameters); n > 0 {
-		return cfg, fmt.Errorf("config: 取得できないパラメータが %d 件あります", n)
+	if len(out.InvalidParameters) > 0 {
+		return cfg, fmt.Errorf("config: 取得できないパラメータが %d 件あります", len(out.InvalidParameters))
 	}
 
 	if missing := cfg.missingParamNames(); len(missing) > 0 {
@@ -66,17 +58,6 @@ func (l *SSMLoader) Load(ctx context.Context) (Config, error) {
 	}
 
 	return cfg, nil
-}
-
-// countRequired は names のうち必須のパラメータの数を返す。
-func countRequired(names []string) int {
-	n := 0
-	for _, name := range names {
-		if slices.Contains(requiredParamNames, name) {
-			n++
-		}
-	}
-	return n
 }
 
 func buildConfig(out *ssm.GetParametersOutput) Config {
@@ -96,6 +77,7 @@ func buildConfig(out *ssm.GetParametersOutput) Config {
 		LineChannelAccessToken:  values[ParamLineChannelAccessToken],
 		LineUserID:              values[ParamLineUserID],
 
+		ScheduleToken:             values[ParamScheduleToken],
 		SwitchBotAirConditionerID: values[ParamSwitchBotAirConditioner],
 		SwitchBotThermometerID:    values[ParamSwitchBotThermometer],
 	}

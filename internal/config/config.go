@@ -11,7 +11,8 @@ const (
 	ParamLineChannelAccessToken = "/lazy-home/line/channel-access-token" //nolint:gosec // SSM パラメータ名（パス）であり秘密の値そのものではない
 	ParamLineUserID             = "/lazy-home/line/user-id"
 
-	// エアコンの操作に使うデバイス ID（仕様 7.3）。任意で、どちらかが無ければエアコンは操作しない。
+	// 起床前のエアコン（仕様 7.5〜7.7）で使う。
+	ParamScheduleToken           = "/lazy-home/schedule/token" //nolint:gosec // SSM パラメータ名（パス）であり秘密の値そのものではない
 	ParamSwitchBotAirConditioner = "/lazy-home/switchbot/aircon-device-id"
 	ParamSwitchBotThermometer    = "/lazy-home/switchbot/thermometer-device-id"
 )
@@ -25,14 +26,10 @@ type Config struct {
 	LineChannelAccessToken  string
 	LineUserID              string
 
-	// 以下は任意。空ならエアコンを操作しない。
+	// 起床前のエアコンで使う。起床 API（Load）では読まない。
+	ScheduleToken             string
 	SwitchBotAirConditionerID string
 	SwitchBotThermometerID    string
-}
-
-// HasAirConditioner はエアコンの操作に必要なデバイス ID が両方揃っているかどうかを返す。
-func (c Config) HasAirConditioner() bool {
-	return c.SwitchBotAirConditionerID != "" && c.SwitchBotThermometerID != ""
 }
 
 // HasLineCredentials は LINE 通知に必要な値が両方揃っているかどうかを返す。
@@ -41,7 +38,7 @@ func (c Config) HasLineCredentials() bool {
 	return c.LineChannelAccessToken != "" && c.LineUserID != ""
 }
 
-// missingParamNames は値が空の必須パラメータ名を返す（ログに値そのものは含めない）。
+// missingParamNames は値が空のパラメータ名を返す（ログに値そのものは含めない）。
 func (c Config) missingParamNames() []string {
 	var missing []string
 	for _, f := range []struct {

@@ -20,7 +20,7 @@ func newTestClient(serverURL string) *Client {
 	)
 }
 
-func TestTemperature_ReturnsTemperatureFromDeviceStatus(t *testing.T) {
+func TestClimate_ReturnsTemperatureAndHumidityFromDeviceStatus(t *testing.T) {
 	t.Parallel()
 
 	// Arrange
@@ -32,14 +32,14 @@ func TestTemperature_ReturnsTemperatureFromDeviceStatus(t *testing.T) {
 	defer server.Close()
 
 	// Act
-	got, err := newTestClient(server.URL).Temperature(context.Background(), testDevice)
+	got, err := newTestClient(server.URL).Climate(context.Background(), testDevice)
 
 	// Assert
 	if err != nil {
-		t.Fatalf("Temperature() error = %v", err)
+		t.Fatalf("Climate() error = %v", err)
 	}
-	if got != 27.4 {
-		t.Errorf("Temperature() = %v, want 27.4", got)
+	if want := (Climate{Celsius: 27.4, HumidityPercent: 45, HumidityKnown: true}); got != want {
+		t.Errorf("Climate() = %+v, want %+v", got, want)
 	}
 	if gotMethod != http.MethodGet || gotPath != "/v1.1/devices/device-001/status" {
 		t.Errorf("request = %s %s, want GET /v1.1/devices/device-001/status", gotMethod, gotPath)
@@ -49,7 +49,28 @@ func TestTemperature_ReturnsTemperatureFromDeviceStatus(t *testing.T) {
 	}
 }
 
-func TestTemperature_Errors(t *testing.T) {
+func TestClimate_WithoutHumidity(t *testing.T) {
+	t.Parallel()
+
+	// Arrange
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"statusCode":100,"body":{"temperature":12.5},"message":"success"}`))
+	}))
+	defer server.Close()
+
+	// Act
+	got, err := newTestClient(server.URL).Climate(context.Background(), testDevice)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Climate() error = %v", err)
+	}
+	if want := (Climate{Celsius: 12.5}); got != want {
+		t.Errorf("Climate() = %+v, want %+v", got, want)
+	}
+}
+
+func TestClimate_Errors(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
@@ -74,21 +95,21 @@ func TestTemperature_Errors(t *testing.T) {
 			defer server.Close()
 
 			// Act
-			_, err := newTestClient(server.URL).Temperature(context.Background(), testDevice)
+			_, err := newTestClient(server.URL).Climate(context.Background(), testDevice)
 
 			// Assert
 			if err == nil {
-				t.Fatal("Temperature() error = nil, want error")
+				t.Fatal("Climate() error = nil, want error")
 			}
 		})
 	}
 }
 
-func TestTemperature_EmptyDeviceID(t *testing.T) {
+func TestClimate_EmptyDeviceID(t *testing.T) {
 	t.Parallel()
 
-	if _, err := NewClient(testToken, testSecret).Temperature(context.Background(), ""); err == nil {
-		t.Fatal("Temperature(\"\") error = nil, want error")
+	if _, err := NewClient(testToken, testSecret).Climate(context.Background(), ""); err == nil {
+		t.Fatal("Climate(\"\") error = nil, want error")
 	}
 }
 
@@ -100,8 +121,8 @@ func TestTurnOnAirConditioner_SendsSetAllCommand(t *testing.T) {
 		temperature   int
 		wantParameter string
 	}{
-		"cool": {AirConditionerModeCool, 25, "25,2,1,on"},
-		"heat": {AirConditionerModeHeat, 22, "22,5,1,on"},
+		"cool": {AirConditionerModeCool, 27, "27,2,1,on"},
+		"heat": {AirConditionerModeHeat, 21, "21,5,1,on"},
 	}
 
 	for name, tc := range tests {

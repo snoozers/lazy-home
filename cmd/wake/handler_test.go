@@ -27,18 +27,7 @@ const (
 	testLineToken  = "dummy-line-token-xyz"
 	testLineUserID = "dummy-line-user-id-xyz"
 	testWrongToken = "wrong-token-abc"
-
-	testAirconID      = "aircon-device-001"
-	testThermometerID = "thermometer-device-001"
 )
-
-// testAirconConfig はエアコンのデバイス ID まで登録した設定。
-func testAirconConfig() config.Config {
-	cfg := testConfig()
-	cfg.SwitchBotAirConditionerID = testAirconID
-	cfg.SwitchBotThermometerID = testThermometerID
-	return cfg
-}
 
 func testConfig() config.Config {
 	return config.Config{
@@ -72,24 +61,12 @@ func (f *fakeLoader) callCount() int {
 	return f.calls
 }
 
-// fakeSceneExecutor は SwitchBot の fake 実装。操作の順番を ops に記録する。
+// fakeSceneExecutor は SceneExecutor の fake 実装。
 type fakeSceneExecutor struct {
 	mu       sync.Mutex
 	err      error
 	calls    int
 	sceneIDs []string
-
-	roomCelsius    float64
-	temperatureErr error
-	airconErr      error
-	airconCalls    []airconCall
-	ops            []string
-}
-
-type airconCall struct {
-	deviceID    string
-	mode        switchbot.AirConditionerMode
-	temperature int
 }
 
 func (f *fakeSceneExecutor) ExecuteScene(_ context.Context, sceneID string) error {
@@ -97,23 +74,7 @@ func (f *fakeSceneExecutor) ExecuteScene(_ context.Context, sceneID string) erro
 	defer f.mu.Unlock()
 	f.calls++
 	f.sceneIDs = append(f.sceneIDs, sceneID)
-	f.ops = append(f.ops, "curtain")
 	return f.err
-}
-
-func (f *fakeSceneExecutor) Temperature(_ context.Context, _ string) (float64, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.ops = append(f.ops, "temperature")
-	return f.roomCelsius, f.temperatureErr
-}
-
-func (f *fakeSceneExecutor) TurnOnAirConditioner(_ context.Context, deviceID string, mode switchbot.AirConditionerMode, temperature int) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.airconCalls = append(f.airconCalls, airconCall{deviceID: deviceID, mode: mode, temperature: temperature})
-	f.ops = append(f.ops, "aircon")
-	return f.airconErr
 }
 
 // fakeNotifier は Notifier の fake 実装。
@@ -144,7 +105,7 @@ func newTestHandler(loader ConfigLoader, executor *fakeSceneExecutor, notifier *
 	logger := slog.New(slog.NewJSONHandler(logBuf, nil))
 	return NewHandler(
 		loader,
-		func(config.Config) SwitchBot { return executor },
+		func(config.Config) SceneExecutor { return executor },
 		func(config.Config) Notifier { return notifier },
 		logger,
 	)
@@ -488,14 +449,14 @@ func TestHandle_NoSecretsInLogs_RealSwitchBotTransportError(t *testing.T) {
 	closedURL := server.URL
 	server.Close()
 
-	cfg := testAirconConfig()
+	cfg := testConfig()
 	loader := &fakeLoader{cfg: cfg}
 	notifier := &fakeNotifier{}
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	h := NewHandler(
 		loader,
-		func(cfg config.Config) SwitchBot {
+		func(cfg config.Config) SceneExecutor {
 			return switchbot.NewClient(cfg.SwitchBotToken, cfg.SwitchBotSecret, switchbot.WithBaseURL(closedURL))
 		},
 		func(config.Config) Notifier { return notifier },
@@ -514,7 +475,7 @@ func TestHandle_NoSecretsInLogs_RealSwitchBotTransportError(t *testing.T) {
 	}
 
 	logOutput := logBuf.String()
-	for _, secret := range []string{testSceneID, testAirconID, testThermometerID, testSBToken, testSBSecret, closedURL} {
+	for _, secret := range []string{testSceneID, testSBToken, testSBSecret, closedURL} {
 		if strings.Contains(logOutput, secret) {
 			t.Errorf("log output contains a secret/URL value: %q (looked for %q)", logOutput, secret)
 		}

@@ -19,12 +19,12 @@ import (
 const testAPIID = "abc123"
 
 var testSpec = endpointSpec{
-	AppStack:     "lazy-home",
-	APILogicalID: "WakeHttpApi",
-	Route:        "POST /wake",
-	RateLimit:    1,
-	BurstLimit:   5,
-	FunctionName: "lazy-home-wake",
+	AppStack:      "lazy-home",
+	APILogicalID:  "WakeHttpApi",
+	Routes:        []string{"POST /wake", "POST /schedule"},
+	RateLimit:     1,
+	BurstLimit:    5,
+	FunctionNames: []string{"lazy-home-wake", "lazy-home-schedule"},
 }
 
 type fakeStackResource struct {
@@ -109,7 +109,7 @@ func stage(name string, rate float64, burst int32, overrides map[string]agv2type
 func TestCheckWakeAPI(t *testing.T) {
 	t.Parallel()
 
-	goodRoutes := []agv2types.Route{route("POST /wake")}
+	goodRoutes := []agv2types.Route{route("POST /wake"), route("POST /schedule")}
 	goodStages := []agv2types.Stage{stage("$default", 1, 5, nil)}
 
 	tests := []struct {
@@ -125,13 +125,18 @@ func TestCheckWakeAPI(t *testing.T) {
 		},
 		{
 			name: "extra route",
-			api:  fakeHTTPAPI{routes: []agv2types.Route{route("POST /wake"), route("ANY /{proxy+}")}, stages: goodStages},
+			api:  fakeHTTPAPI{routes: append(goodRoutes, route("ANY /{proxy+}")), stages: goodStages},
 			want: []string{"ANY /{proxy+}"},
 		},
 		{
 			name: "missing route",
 			api:  fakeHTTPAPI{stages: goodStages},
-			want: []string{"POST /wake"},
+			want: []string{"POST /wake", "POST /schedule"},
+		},
+		{
+			name: "missing schedule route",
+			api:  fakeHTTPAPI{routes: []agv2types.Route{route("POST /wake")}, stages: goodStages},
+			want: []string{"POST /schedule"},
 		},
 		{
 			name: "throttling loosened",
@@ -247,21 +252,21 @@ func TestCheckPublicEntrances(t *testing.T) {
 			api:  fakeHTTPAPI{apis: ourAPI},
 			lambda: fakeLambda{functions: []string{"lazy-home-wake"}, policy: aws.String(
 				`{"Statement":[{"Sid":"open","Effect":"Allow","Principal":"*","Action":"lambda:InvokeFunction"}]}`)},
-			want: []string{"open"},
+			want: []string{"lazy-home-wake のリソースポリシーに、起床 API 以外からの呼び出しを許す文 open", "lazy-home-schedule のリソースポリシーに、起床 API 以外からの呼び出しを許す文 open"},
 		},
 		{
 			name: "policy allows API Gateway without restricting the API",
 			api:  fakeHTTPAPI{apis: ourAPI},
 			lambda: fakeLambda{functions: []string{"lazy-home-wake"}, policy: aws.String(
 				`{"Statement":[{"Sid":"any-api","Effect":"Allow","Principal":{"Service":"apigateway.amazonaws.com"},"Action":"lambda:InvokeFunction"}]}`)},
-			want: []string{"any-api"},
+			want: []string{"lazy-home-wake のリソースポリシーに、起床 API 以外からの呼び出しを許す文 any-api", "lazy-home-schedule のリソースポリシーに、起床 API 以外からの呼び出しを許す文 any-api"},
 		},
 		{
 			name: "policy allows another account",
 			api:  fakeHTTPAPI{apis: ourAPI},
 			lambda: fakeLambda{functions: []string{"lazy-home-wake"}, policy: aws.String(
 				`{"Statement":[{"Sid":"acct","Effect":"Allow","Principal":{"AWS":"arn:aws:iam::999999999999:root"},"Action":"lambda:InvokeFunction"}]}`)},
-			want: []string{"acct"},
+			want: []string{"lazy-home-wake のリソースポリシーに、起床 API 以外からの呼び出しを許す文 acct", "lazy-home-schedule のリソースポリシーに、起床 API 以外からの呼び出しを許す文 acct"},
 		},
 		{
 			name: "deny statements are ignored",

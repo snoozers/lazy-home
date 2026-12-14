@@ -109,31 +109,45 @@ func (c *Client) ExecuteScene(ctx context.Context, sceneID string) error {
 }
 
 // deviceStatusBody は GET /v1.1/devices/{deviceId}/status の応答の body のうち、使う項目だけ。
-// ハブ2・ハブ3・温湿度計は temperature（摂氏）を返す。
+// ハブ2・ハブ3・温湿度計は temperature（摂氏）と humidity（%）を返す。
 type deviceStatusBody struct {
 	Temperature *float64 `json:"temperature"`
+	Humidity    *int     `json:"humidity"`
 }
 
-// Temperature は温度を測れる機器（ハブ2・ハブ3・温湿度計など）の現在の温度（摂氏）を返す。
+// Climate は室温と湿度。湿度を返さない機器では HumidityKnown が false になる。
+type Climate struct {
+	Celsius         float64
+	HumidityPercent int
+	HumidityKnown   bool
+}
+
+// Climate は温度を測れる機器（ハブ2・ハブ3・温湿度計など）の現在の温度と湿度を返す。
 // 応答に temperature が無い機器ではエラーを返す。
-func (c *Client) Temperature(ctx context.Context, deviceID string) (float64, error) {
+func (c *Client) Climate(ctx context.Context, deviceID string) (Climate, error) {
 	if deviceID == "" {
-		return 0, fmt.Errorf("switchbot: deviceID must not be empty")
+		return Climate{}, fmt.Errorf("switchbot: deviceID must not be empty")
 	}
 
 	body, err := c.call(ctx, http.MethodGet, "/v1.1/devices/"+url.PathEscape(deviceID)+"/status", nil)
 	if err != nil {
-		return 0, fmt.Errorf("switchbot: failed to get device status: %w", err)
+		return Climate{}, fmt.Errorf("switchbot: failed to get device status: %w", err)
 	}
 
 	var status deviceStatusBody
 	if err := json.Unmarshal(body, &status); err != nil {
-		return 0, fmt.Errorf("switchbot: failed to decode device status: %w", err)
+		return Climate{}, fmt.Errorf("switchbot: failed to decode device status: %w", err)
 	}
 	if status.Temperature == nil {
-		return 0, fmt.Errorf("switchbot: device status has no temperature")
+		return Climate{}, fmt.Errorf("switchbot: device status has no temperature")
 	}
-	return *status.Temperature, nil
+
+	climate := Climate{Celsius: *status.Temperature}
+	if status.Humidity != nil {
+		climate.HumidityPercent = *status.Humidity
+		climate.HumidityKnown = true
+	}
+	return climate, nil
 }
 
 // AirConditionerMode はエアコン（赤外線リモコン）の setAll に渡す運転モード。
