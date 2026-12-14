@@ -17,12 +17,12 @@ import (
 
 // endpointSpec は起床 API のあるべき設定。template.yaml と合わせる。
 type endpointSpec struct {
-	AppStack     string  // アプリのスタック名
-	APILogicalID string  // template.yaml の HTTP API の論理 ID
-	Route        string  // 唯一のルート
-	RateLimit    float64 // 毎秒の呼び出し上限
-	BurstLimit   int32   // バースト上限
-	FunctionName string  // 起床 API の Lambda 関数名
+	AppStack      string   // アプリのスタック名
+	APILogicalID  string   // template.yaml の HTTP API の論理 ID
+	Routes        []string // あってよいルート（これだけ）
+	RateLimit     float64  // 毎秒の呼び出し上限
+	BurstLimit    int32    // バースト上限
+	FunctionNames []string // HTTP API から呼ばれる Lambda 関数名（リソースポリシーを確かめる）
 }
 
 // StackResourceAPI は *cloudformation.Client が満たす、スタックのリソースの実体を引くインターフェース。
@@ -44,7 +44,7 @@ type LambdaAPI interface {
 	GetPolicy(ctx context.Context, params *lambda.GetPolicyInput, optFns ...func(*lambda.Options)) (*lambda.GetPolicyOutput, error)
 }
 
-// checkWakeAPI は、起床 API のルートが spec.Route だけで、呼び出し制限が template.yaml のとおりであることを確かめる。
+// checkWakeAPI は、起床 API のルートが spec.Routes だけで、呼び出し制限が template.yaml のとおりであることを確かめる。
 func checkWakeAPI(cfn StackResourceAPI, api HTTPAPI, spec endpointSpec) Check {
 	const name = "起床 API の設定"
 	return Check{Name: name, Run: func(ctx context.Context) ([]Finding, error) {
@@ -57,7 +57,7 @@ func checkWakeAPI(cfn StackResourceAPI, api HTTPAPI, spec endpointSpec) Check {
 		if err != nil {
 			return nil, err
 		}
-		found := routeFindings(name, routes, spec.Route)
+		found := routeFindings(name, routes, spec.Routes)
 
 		stages, err := allStages(ctx, api, apiID)
 		if err != nil {
@@ -70,15 +70,17 @@ func checkWakeAPI(cfn StackResourceAPI, api HTTPAPI, spec endpointSpec) Check {
 	}}
 }
 
-func routeFindings(check string, routes []string, want string) []Finding {
+func routeFindings(check string, routes, want []string) []Finding {
 	var found []Finding
 	for _, r := range routes {
-		if r != want {
+		if !slices.Contains(want, r) {
 			found = append(found, Finding{Check: check, Detail: "想定外のルートがあります: " + r})
 		}
 	}
-	if !slices.Contains(routes, want) {
-		found = append(found, Finding{Check: check, Detail: "ルート " + want + " がありません"})
+	for _, w := range want {
+		if !slices.Contains(routes, w) {
+			found = append(found, Finding{Check: check, Detail: "ルート " + w + " がありません"})
+		}
 	}
 	return found
 }
@@ -111,7 +113,7 @@ func exceeds(rs agv2types.RouteSettings, spec endpointSpec) bool {
 }
 
 // checkPublicEntrances は、外から呼べる入口が起床 API だけであることを確かめる。
-// 対象はこのリージョンの HTTP / WebSocket API、REST API、Lambda の Function URL、起床 API の関数のリソースポリシー。
+// 対象はこのリージョンの HTTP / WebSocket API、REST API、Lambda の Function URL、HTTP API から呼ばれる関数のリソースポリシー。
 func checkPublicEntrances(cfn StackResourceAPI, api HTTPAPI, rest apigateway.GetRestApisAPIClient, fn LambdaAPI, spec endpointSpec) Check {
 	const name = "外から呼べる入口"
 	return Check{Name: name, Run: func(ctx context.Context) ([]Finding, error) {
@@ -124,9 +126,11 @@ func checkPublicEntrances(cfn StackResourceAPI, api HTTPAPI, rest apigateway.Get
 			func(ctx context.Context) ([]Finding, error) { return unexpectedHTTPAPIs(ctx, name, api, apiID) },
 			func(ctx context.Context) ([]Finding, error) { return restAPIs(ctx, name, rest) },
 			func(ctx context.Context) ([]Finding, error) { return functionURLs(ctx, name, fn) },
-			func(ctx context.Context) ([]Finding, error) {
-				return functionPolicyFindings(ctx, name, fn, spec.FunctionName, apiID)
-			},
+		}
+		for _, fnName := range spec.FunctionNames {
+			steps = append(steps, func(ctx context.Context) ([]Finding, error) {
+				return functionPolicyFindings(ctx, name, fn, fnName, apiID)
+			})
 		}
 
 		var found []Finding

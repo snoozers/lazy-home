@@ -76,5 +76,9 @@ func buildConfig(out *ssm.GetParametersOutput) Config {
 		SwitchBotCurtainSceneID: values[ParamSwitchBotCurtainScene],
 		LineChannelAccessToken:  values[ParamLineChannelAccessToken],
 		LineUserID:              values[ParamLineUserID],
+
+		ScheduleToken:             values[ParamScheduleToken],
+		SwitchBotAirConditionerID: values[ParamSwitchBotAirConditioner],
+		SwitchBotThermometerID:    values[ParamSwitchBotThermometer],
 	}
 }

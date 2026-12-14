@@ -2,8 +2,9 @@ AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >-
   lazy-home 起床 API（POST /wake）。AwakeSync のアラームから呼ばれ、SwitchBot のシーンでカーテンを開ける。
+  起床前のエアコン（POST /schedule と EventBridge Scheduler）。就寝時に iPhone から起床時刻を受け取り、起こされうる時刻より前にエアコンを判定・操作する。
   あわせて、API へのリクエストの急増を検知して通知し、自動で止める仕組み（仕様は「8. 攻撃の検知と対処」）を置く。
-  仕様は docs/requirements.md「7. 起床 API（A-2）の仕様」。秘密は SSM Parameter Store（/lazy-home/*）に置き、このテンプレートには書かない。
+  仕様は docs/requirements.md「7. 起床 API（A-2）と起床前のエアコンの仕様」。秘密は SSM Parameter Store（/lazy-home/*）に置き、このテンプレートには書かない。
 
 Resources:
   # 呼び出し制限: 合言葉の総当たりと費用の暴走を防ぐため、毎秒1回・バースト5回に絞る（仕様 7.1）。
@@ -51,6 +52,140 @@ Resources:
             ApiId: !Ref WakeHttpApi
             Method: POST
             Path: /wake
+
+  # ---- 起床前のエアコン（仕様は docs/requirements.md「3.4 UC-W2」「7.5〜7.7」）----
+
+  # 起床時刻の受付（POST /schedule）。起床 API と同じ HTTP API に置き、呼び出し制限・攻撃の検知・自動停止を共有する。
+  ScheduleLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/lazy-home-schedule
+      RetentionInDays: 7
+
+  ScheduleFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: go1.x
+    Properties:
+      FunctionName: lazy-home-schedule
+      CodeUri: cmd/schedule/
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures:
+        - arm64
+      MemorySize: 128
+      # Scheduler の読み書き（SDK の既定の再試行を含む）と LINE（10 秒で打ち切る）を待てる長さ。HTTP API の上限（30 秒）より短くする。
+      Timeout: 25
+      LoggingConfig:
+        LogGroup: !Ref ScheduleLogGroup
+      Environment:
+        Variables:
+          SCHEDULE_GROUP_NAME: !Ref AirconScheduleGroup
+          SCHEDULE_NAME: lazy-home-aircon
+          AIRCON_FUNCTION_ARN: !GetAtt AirconFunction.Arn
+          SCHEDULER_ROLE_ARN: !GetAtt AirconSchedulerRole.Arn
+          # AwakeSync の起こす幅（分）。AwakeSync のアラームの設定と合わせる。
+          WAKE_WINDOW_MINUTES: "30"
+          # 起こされうる最初の時刻より、どれだけ前にエアコンを動かすか（分）。
+          AIRCON_LEAD_MINUTES: "15"
+      # 関数のロールが持てる権限の上限。infra/bootstrap.yaml の ScheduleFunctionBoundary で作る。
+      PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-schedule-function-boundary
+      Policies:
+        - Statement:
+            # 合言葉と LINE だけ。SwitchBot の秘密は読ませない。
+            - Effect: Allow
+              Action: ssm:GetParameters
+              Resource:
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/schedule/*
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/line/*
+            # 予約を置くスケジュールは 1 つだけ（名前を固定して上書きする）。
+            - Effect: Allow
+              Action:
+                - scheduler:GetSchedule
+                - scheduler:CreateSchedule
+                - scheduler:UpdateSchedule
+              Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${AirconScheduleGroup}/lazy-home-aircon
+            - Effect: Allow
+              Action: iam:PassRole
+              Resource: !GetAtt AirconSchedulerRole.Arn
+              Condition:
+                StringEquals:
+                  iam:PassedToService: scheduler.amazonaws.com
+      Events:
+        Schedule:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WakeHttpApi
+            Method: POST
+            Path: /schedule
+
+  # 予約（スケジュール）を置くグループ。スケジュール自体にはタグを付けられないので、グループに付く（スタックのタグ）。
+  AirconScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: lazy-home
+
+  # Scheduler がエアコンの Lambda を呼ぶときに引き受けるロール。このグループのスケジュールからだけ引き受けられる。
+  AirconSchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${AirconScheduleGroup}/*
+      # infra/bootstrap.yaml の SchedulerRoleBoundary で作る。デプロイ用ロールはこれが付いたロールにしか権限を与えられない。
+      PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-scheduler-role-boundary
+      Policies:
+        - PolicyName: invoke-aircon
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt AirconFunction.Arn
+
+  AirconLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/lazy-home-aircon
+      RetentionInDays: 7
+
+  # 予約の時刻に Scheduler から呼ばれ、季節と室内の温度・湿度からエアコンをつけるかを決める（仕様 7.7）。
+  # 外から呼べる入口は持たない（HTTP API にも Function URL にも繋がない）。
+  AirconFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: go1.x
+    Properties:
+      FunctionName: lazy-home-aircon
+      CodeUri: cmd/aircon/
+      Handler: bootstrap
+      Runtime: provided.al2023
+      Architectures:
+        - arm64
+      MemorySize: 128
+      # SwitchBot の 2 回の呼び出しと LINE（それぞれ 10 秒で打ち切る）を待てる長さ。
+      Timeout: 40
+      LoggingConfig:
+        LogGroup: !Ref AirconLogGroup
+      # 関数のロールが持てる権限の上限。infra/bootstrap.yaml の AirconFunctionBoundary で作る。
+      PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-aircon-function-boundary
+      Policies:
+        - Statement:
+            # SwitchBot と LINE だけ。合言葉は読ませない。
+            - Effect: Allow
+              Action: ssm:GetParameters
+              Resource:
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/switchbot/*
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/line/*
 
   # ---- 攻撃の検知と対処（仕様は docs/requirements.md「8. 攻撃の検知と対処」）----
 
@@ -193,6 +328,9 @@ Outputs:
   WakeUrl:
     Description: AwakeSync の Rest-API 自動化に設定する URL
     Value: !Sub https://${WakeHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/wake
+  ScheduleUrl:
+    Description: 就寝時のショートカットから起床時刻を送る URL
+    Value: !Sub https://${WakeHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/schedule
   AlertTopicArn:
     Description: 通知先の SNS トピック（メールの購読の登録に使う）
     Value: !Ref AlertTopic

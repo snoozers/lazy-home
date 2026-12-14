@@ -26,6 +26,18 @@ Parameters:
     Type: String
     Default: lazy-home-guard
     Description: 停止用 Lambda の関数名（template.yaml の GuardFunction の FunctionName と合わせる）
+  ScheduleFunctionName:
+    Type: String
+    Default: lazy-home-schedule
+    Description: 起床時刻の受付の Lambda 関数名（template.yaml の ScheduleFunction の FunctionName と合わせる）
+  AirconFunctionName:
+    Type: String
+    Default: lazy-home-aircon
+    Description: 起床前のエアコンの Lambda 関数名（template.yaml の AirconFunction の FunctionName と合わせる）
+  ScheduleGroupName:
+    Type: String
+    Default: lazy-home
+    Description: 起床前のエアコンの予約を置くスケジュールグループ名（template.yaml の AirconScheduleGroup の Name と合わせる）
   AlertTopicName:
     Type: String
     Default: lazy-home-alerts
@@ -95,6 +107,89 @@ Resources:
             Resource:
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}:*
+
+  # ---- 起床前のエアコン（docs/requirements.md 7.5〜7.7）の 3 つのロールの権限境界。考え方は WakeFunctionBoundary と同じ ----
+
+  # 起床時刻の受付（template.yaml の ScheduleFunction）。合言葉と LINE の読み取り、予約のスケジュール 1 つの読み書き、
+  # Scheduler 用のロールを Scheduler に渡すことだけを上限にする。SwitchBot の秘密は読めない。
+  ScheduleFunctionBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: lazy-home-schedule-function-boundary
+      Description: Upper limit of permissions for the lazy-home schedule function role
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ReadScheduleAndLineParameters
+            Effect: Allow
+            Action: ssm:GetParameters
+            Resource:
+              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/schedule/*
+              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/line/*
+          - Sid: WriteAirconReservation
+            Effect: Allow
+            Action:
+              - scheduler:GetSchedule
+              - scheduler:CreateSchedule
+              - scheduler:UpdateSchedule
+            Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${ScheduleGroupName}/*
+          - Sid: PassSchedulerRole
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-AirconSchedulerRole-*
+            Condition:
+              StringEquals:
+                iam:PassedToService: scheduler.amazonaws.com
+          - Sid: WriteOwnLogs
+            Effect: Allow
+            Action:
+              - logs:CreateLogGroup
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource:
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ScheduleFunctionName}
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ScheduleFunctionName}:*
+
+  # 起床前のエアコン（template.yaml の AirconFunction）。SwitchBot と LINE の読み取りだけを上限にする。合言葉は読めない。
+  AirconFunctionBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: lazy-home-aircon-function-boundary
+      Description: Upper limit of permissions for the lazy-home aircon function role
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ReadSwitchBotAndLineParameters
+            Effect: Allow
+            Action: ssm:GetParameters
+            Resource:
+              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/switchbot/*
+              - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/line/*
+          - Sid: WriteOwnLogs
+            Effect: Allow
+            Action:
+              - logs:CreateLogGroup
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource:
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AirconFunctionName}
+              - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AirconFunctionName}:*
+
+  # Scheduler が引き受けるロール（template.yaml の AirconSchedulerRole）。エアコンの Lambda を呼ぶことだけを上限にする。
+  SchedulerRoleBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: lazy-home-scheduler-role-boundary
+      Description: Upper limit of permissions for the lazy-home scheduler role
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: InvokeAirconFunction
+            Effect: Allow
+            Action: lambda:InvokeFunction
+            Resource:
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AirconFunctionName}
+              - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AirconFunctionName}:*
 
   GitHubOidcProvider:
     Type: AWS::IAM::OIDCProvider
@@ -302,6 +397,136 @@ Resources:
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppFunctionName}:*
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}
                   - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}:*
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ScheduleFunctionName}
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ScheduleFunctionName}:*
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AirconFunctionName}
+                  - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AirconFunctionName}:*
+              # ---- 起床前のエアコン（docs/requirements.md 7.5〜7.7）----
+              # 起床時刻の受付の Lambda。起床 Lambda と同じく、API Gateway を通さずに動かす操作は禁止する。
+              - Sid: ScheduleFunction
+                Effect: Allow
+                Action: lambda:*
+                Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ScheduleFunctionName}
+              - Sid: DenyScheduleFunctionBypass
+                Effect: Deny
+                Action:
+                  - lambda:InvokeFunction
+                  - lambda:InvokeAsync
+                  - lambda:InvokeFunctionUrl
+                  - lambda:CreateFunctionUrlConfig
+                  - lambda:UpdateFunctionUrlConfig
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ScheduleFunctionName}
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ScheduleFunctionName}:*
+              - Sid: DenyScheduleFunctionPermissionExceptApiGateway
+                Effect: Deny
+                Action: lambda:AddPermission
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ScheduleFunctionName}
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ScheduleFunctionName}:*
+                Condition:
+                  StringNotEquals:
+                    lambda:Principal: apigateway.amazonaws.com
+              # 起床前のエアコンの Lambda。Scheduler がロールで呼ぶので、リソースポリシー（AddPermission）は一切要らない。
+              - Sid: AirconFunction
+                Effect: Allow
+                Action: lambda:*
+                Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AirconFunctionName}
+              - Sid: DenyAirconFunctionBypass
+                Effect: Deny
+                Action:
+                  - lambda:InvokeFunction
+                  - lambda:InvokeAsync
+                  - lambda:InvokeFunctionUrl
+                  - lambda:CreateFunctionUrlConfig
+                  - lambda:UpdateFunctionUrlConfig
+                  - lambda:AddPermission
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AirconFunctionName}
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AirconFunctionName}:*
+              # 3 つのロール。WakeFunctionRole と同じく、権限を与える操作はそれぞれの権限境界が付いているときだけ許す。
+              - Sid: AirconRoles
+                Effect: Allow
+                Action:
+                  - iam:DeleteRole
+                  - iam:GetRole
+                  - iam:UpdateRole
+                  - iam:TagRole
+                  - iam:UntagRole
+                  - iam:DeleteRolePolicy
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:ListRoleTags
+                  - iam:DetachRolePolicy
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-ScheduleFunctionRole-*
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-AirconFunctionRole-*
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-AirconSchedulerRole-*
+              - Sid: ScheduleFunctionRoleGrantWithinBoundary
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:PutRolePolicy
+                  - iam:PutRolePermissionsBoundary
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-ScheduleFunctionRole-*
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref ScheduleFunctionBoundary
+              - Sid: AirconFunctionRoleGrantWithinBoundary
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:PutRolePolicy
+                  - iam:PutRolePermissionsBoundary
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-AirconFunctionRole-*
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref AirconFunctionBoundary
+              - Sid: SchedulerRoleGrantWithinBoundary
+                Effect: Allow
+                Action:
+                  - iam:CreateRole
+                  - iam:PutRolePolicy
+                  - iam:PutRolePermissionsBoundary
+                Resource: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-AirconSchedulerRole-*
+                Condition:
+                  StringEquals:
+                    iam:PermissionsBoundary: !Ref SchedulerRoleBoundary
+              - Sid: AirconFunctionRolesManagedPolicy
+                Effect: Allow
+                Action: iam:AttachRolePolicy
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-ScheduleFunctionRole-*
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-AirconFunctionRole-*
+                Condition:
+                  ArnEquals:
+                    iam:PolicyARN: !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+                  StringEquals:
+                    iam:PermissionsBoundary:
+                      - !Ref ScheduleFunctionBoundary
+                      - !Ref AirconFunctionBoundary
+              - Sid: PassAirconFunctionRolesToLambda
+                Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-ScheduleFunctionRole-*
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppStackName}-AirconFunctionRole-*
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: lambda.amazonaws.com
+              # 予約を置くスケジュールグループ。中のスケジュール（予約）は起床時刻の受付の Lambda が作る。
+              # グループを消すと中のスケジュールも消えるので、デプロイ用ロールにスケジュール自体の操作は与えない。
+              - Sid: AirconScheduleGroup
+                Effect: Allow
+                Action:
+                  - scheduler:CreateScheduleGroup
+                  - scheduler:DeleteScheduleGroup
+                  - scheduler:GetScheduleGroup
+                  - scheduler:TagResource
+                  - scheduler:UntagResource
+                  - scheduler:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${ScheduleGroupName}
               # ---- 攻撃の検知と対処（docs/requirements.md「8. 攻撃の検知と対処」）----
               # 停止用 Lambda。SNS 以外からは動かせないようにする（関数 URL や直接の実行で、誰でも起床 API を止められないように）。
               - Sid: GuardFunction
@@ -432,6 +657,15 @@ Outputs:
   GuardFunctionBoundaryArn:
     Description: 停止用 Lambda のロールの権限境界（template.yaml の GuardFunction の PermissionsBoundary と一致すること）
     Value: !Ref GuardFunctionBoundary
+  ScheduleFunctionBoundaryArn:
+    Description: 起床時刻の受付の Lambda のロールの権限境界（template.yaml の ScheduleFunction の PermissionsBoundary と一致すること）
+    Value: !Ref ScheduleFunctionBoundary
+  AirconFunctionBoundaryArn:
+    Description: 起床前のエアコンの Lambda のロールの権限境界（template.yaml の AirconFunction の PermissionsBoundary と一致すること）
+    Value: !Ref AirconFunctionBoundary
+  SchedulerRoleBoundaryArn:
+    Description: Scheduler が引き受けるロールの権限境界（template.yaml の AirconSchedulerRole の PermissionsBoundary と一致すること）
+    Value: !Ref SchedulerRoleBoundary
   DeployRoleArn:
     Description: GitHub の Actions 変数 AWS_DEPLOY_ROLE_ARN に登録する値
     Value: !GetAtt DeployRole.Arn

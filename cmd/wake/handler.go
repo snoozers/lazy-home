@@ -2,21 +2,15 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/json"
 	"log/slog"
 	"net/http"
-	"strings"
 	"sync"
 
 	"github.com/aws/aws-lambda-go/events"
 
 	"github.com/snoozers/lazy-home/internal/config"
+	"github.com/snoozers/lazy-home/internal/httpapi"
 )
-
-// wakeTokenHeader は合言葉を受け取るリクエストヘッダ名（仕様 7.1）。大文字小文字は区別しない。
-const wakeTokenHeader = "x-lazy-home-token" //nolint:gosec // ヘッダ名であり秘密の値そのものではない
 
 const (
 	switchBotFailureMessage = "起床 API: カーテンを開けられませんでした（SwitchBot API の失敗）"
@@ -68,7 +62,7 @@ func NewHandler(loader ConfigLoader, newSceneExecutor SceneExecutorFactory, newN
 
 // Handle は POST /wake を処理する。仕様は docs/requirements.md「7.2 応答」。
 func (h *Handler) Handle(ctx context.Context, req events.APIGatewayV2HTTPRequest) (events.APIGatewayV2HTTPResponse, error) {
-	token := headerValue(req.Headers, wakeTokenHeader)
+	token := httpapi.HeaderValue(req.Headers, httpapi.TokenHeader)
 	if token == "" {
 		h.logger.InfoContext(ctx, "wake: 合言葉ヘッダがありません", "status", http.StatusUnauthorized)
 		return unauthorizedResponse(), nil
@@ -81,7 +75,7 @@ func (h *Handler) Handle(ctx context.Context, req events.APIGatewayV2HTTPRequest
 		return internalErrorResponse(), nil
 	}
 
-	if !secretsMatch(token, cfg.WakeToken) {
+	if !httpapi.SecretsMatch(token, cfg.WakeToken) {
 		h.logger.InfoContext(ctx, "wake: 合言葉が一致しません", "status", http.StatusUnauthorized)
 		return unauthorizedResponse(), nil
 	}
@@ -130,51 +124,18 @@ func (h *Handler) notifyBestEffort(ctx context.Context, cfg config.Config, messa
 	}
 }
 
-// headerValue はヘッダ名の大文字小文字を区別せずに値を取り出す。
-func headerValue(headers map[string]string, name string) string {
-	for k, v := range headers {
-		if strings.EqualFold(k, name) {
-			return v
-		}
-	}
-	return ""
-}
-
-// secretsMatch は合言葉を定数時間で比較する。長さの違いも漏らさないよう、
-// 比較前に固定長（SHA-256）へ変換する。
-func secretsMatch(provided, expected string) bool {
-	providedHash := sha256.Sum256([]byte(provided))
-	expectedHash := sha256.Sum256([]byte(expected))
-	return subtle.ConstantTimeCompare(providedHash[:], expectedHash[:]) == 1
-}
-
 func unauthorizedResponse() events.APIGatewayV2HTTPResponse {
-	return jsonResponse(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+	return httpapi.JSONResponse(http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 }
 
 func internalErrorResponse() events.APIGatewayV2HTTPResponse {
-	return jsonResponse(http.StatusInternalServerError, map[string]string{"error": "internal"})
+	return httpapi.JSONResponse(http.StatusInternalServerError, map[string]string{"error": "internal"})
 }
 
 func switchBotFailedResponse() events.APIGatewayV2HTTPResponse {
-	return jsonResponse(http.StatusBadGateway, map[string]string{"error": "switchbot_failed"})
+	return httpapi.JSONResponse(http.StatusBadGateway, map[string]string{"error": "switchbot_failed"})
 }
 
 func openedResponse() events.APIGatewayV2HTTPResponse {
-	return jsonResponse(http.StatusOK, map[string]string{"result": "opened"})
-}
-
-// jsonResponse は本文を JSON にして応答を組み立てる。呼び出し元は常に固定の
-// 静的な map を渡すため実運用でマーシャルが失敗することはないが、万一失敗した
-// 場合でも空の JSON オブジェクトを返す（panic させない）。
-func jsonResponse(statusCode int, body map[string]string) events.APIGatewayV2HTTPResponse {
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		encoded = []byte("{}")
-	}
-	return events.APIGatewayV2HTTPResponse{
-		StatusCode: statusCode,
-		Headers:    map[string]string{"Content-Type": "application/json"},
-		Body:       string(encoded),
-	}
+	return httpapi.JSONResponse(http.StatusOK, map[string]string{"result": "opened"})
 }

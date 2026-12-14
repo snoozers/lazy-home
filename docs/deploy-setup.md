@@ -9,7 +9,7 @@
 |---|---|---|---|
 | `lazy-home-iam-roles` | `infra/iam-roles.yaml` | ルートユーザーが CloudShell で手動で | 手作業用の IAM ロール `lazy-home-operator` と閲覧用ロール `lazy-home-viewer`（どちらも MFA 必須）、`lazy-home` ユーザーに常時付ける最小限の権限 |
 | `lazy-home-bootstrap` | `infra/bootstrap.yaml` | 人が作業用ロールで手動で | GitHub の OIDC プロバイダ、デプロイ用 IAM ロール `github-actions-lazy-home-deploy` とその権限 |
-| `lazy-home` | `template.yaml` | GitHub Actions（master への push） | 起床 API（HTTP API、Lambda、ロググループ）。SAM の成果物置き場として `aws-sam-cli-managed-default` スタックも自動で作られる |
+| `lazy-home` | `template.yaml` | GitHub Actions（master への push） | 起床 API と起床時刻の受付（HTTP API、Lambda、ロググループ）、起床前のエアコン（Lambda、スケジュールグループ、Scheduler 用のロール）。SAM の成果物置き場として `aws-sam-cli-managed-default` スタックも自動で作られる |
 
 デプロイ用ロールを GitHub Actions からデプロイすると、ロールが自分の権限を広げられてしまう。そのため準備用スタックは人が作業用ロールで手動でデプロイする。作業用ロールのスタックも同じ理由で、ルートユーザーだけがデプロイする。
 
@@ -133,6 +133,9 @@ aws cloudformation deploy \
   - 権限: アプリのスタック（`lazy-home`）と SAM の成果物バケット、関数 `lazy-home-wake`、HTTP API、ロググループ `/aws/lambda/lazy-home-wake`、関数のロール `lazy-home-WakeFunctionRole-*` の操作に絞っている。関数のロールに付けられるマネージドポリシーは `AWSLambdaBasicExecutionRole` だけで、`iam:PassRole` は Lambda へ渡すときだけ。デプロイ用ロール自身は対象に入らないので、自分の権限は広げられない。
   - 関数のロールを作る・ポリシーを付ける・権限境界を付ける操作は、そのロールに権限境界 `lazy-home-wake-function-boundary` が付いているときだけできる。権限境界を外す操作は持たない。そのため、関数のロールに強い権限を付けて関数のコードを差し替え、アカウントの権限を広げることはできない。
   - 関数を API Gateway を通さずに動かす操作（直接の実行、関数 URL の作成、API Gateway 以外への実行許可の追加）は明示的に禁止している。
+- 起床前のエアコン（9 節）の 3 つの権限境界 `lazy-home-schedule-function-boundary`・`lazy-home-aircon-function-boundary`・`lazy-home-scheduler-role-boundary`
+  - 起床時刻の受付の Lambda は `/lazy-home/schedule/*` と `/lazy-home/line/*` の読み取り、グループ `lazy-home` のスケジュールの読み書き、Scheduler 用のロールを Scheduler に渡すことだけ。エアコンの Lambda は `/lazy-home/switchbot/*` と `/lazy-home/line/*` の読み取りだけ。Scheduler 用のロールはエアコンの Lambda を呼ぶことだけ。
+  - デプロイ用ロールは、それぞれのロール（`lazy-home-ScheduleFunctionRole-*`・`lazy-home-AirconFunctionRole-*`・`lazy-home-AirconSchedulerRole-*`）に対応する境界が付いているときだけ権限を与えられる。エアコンの Lambda には実行許可（`AddPermission`）を一切足せない（Scheduler はロールで呼ぶため）。スケジュール自体（予約）は扱えず、グループだけを作れる。
 - 停止用 Lambda（`lazy-home-guard`、8 節）のロールの権限境界 `lazy-home-guard-function-boundary`
   - 許すのは、起床 Lambda の予約同時実行数の変更（`lambda:PutFunctionConcurrency`）、HTTP API の更新（`apigateway:PATCH`）、`/lazy-home/line/*` の読み取り、自分のロググループへの書き込みだけ。
   - デプロイ用ロールは、`lazy-home-GuardFunctionRole-*` にこの境界が付いているときだけ権限を与えられる（起床 Lambda のロールと同じ作り）。境界は関数ごとに分けていて、起床 Lambda のロールに停止用の境界を付けることはできない。
@@ -166,7 +169,7 @@ gh variable set AWS_DEPLOY_ROLE_ARN \
 
 画面で登録する場合は、リポジトリの Settings → Secrets and variables → Actions → Variables。
 
-## 4. SSM に秘密を登録する（仕様 7.3 の 6 つ）
+## 4. SSM に秘密を登録する（仕様 7.3）
 
 すべて SecureString で、暗号化のキーは既定（AWS マネージドキー `aws/ssm`）のままにする。既定のキーなら Lambda のロールに KMS の権限を足さなくてよい。
 
@@ -315,3 +318,66 @@ aws cloudwatch set-alarm-state --region ap-northeast-1 --alarm-name lazy-home-ap
 ```
 
 アラームは次の評価（1 分ほど）で実際の値に合わせた状態に戻る。
+
+## 9. 起床前のエアコン（UC-W2）
+
+仕様は `docs/requirements.md`「3.4」「6.1.4」「7.5〜7.7」。就寝時に iPhone のショートカットが起床時刻を `POST /schedule` に送り、起こされうる時刻の少し前に Lambda `lazy-home-aircon` が季節と室温・湿度を見てエアコンをつける。
+
+### 9.1 入れるときの順番（最初の一度）
+
+新しい権限境界とデプロイ用ロールの権限が先に要るので、次の順に行う。逆にすると、master へのマージで動くデプロイが権限不足で失敗する。
+
+1. ルートユーザーで、ロールのスタックを更新する（0.1 節のコマンド）。作業用ロールが 3 つの権限境界を作れるようになり、監査用ロールがスケジュールグループを読めるようになる。
+2. 作業用ロールで、準備用スタックを更新する（2 節のコマンド）。権限境界ができ、デプロイ用ロールの権限が増える。
+3. 9.2 で SSM に値を登録する（デプロイの前でも後でもよい。未登録の間は、受付が 500、エアコンの Lambda が LINE に失敗を送る）。
+4. アプリのスタックの変更を master にマージする。GitHub Actions が `/schedule`、2 つの Lambda、スケジュールグループ、Scheduler 用のロールをデプロイする。ジョブの最後に `ScheduleUrl` が出る。
+5. 9.3 でショートカットを作る。
+6. 9.4 で動作を確かめる。
+
+### 9.2 SSM に値を登録する
+
+4 節と同じ手順で、次の 3 つを SecureString で登録する。
+
+| パラメータ名 | 中身 |
+|---|---|
+| `/lazy-home/schedule/token` | ショートカットに設定する合言葉。`/lazy-home/wake/token` とは別の、十分に長いランダム文字列（`openssl rand -hex 32`） |
+| `/lazy-home/switchbot/aircon-device-id` | エアコン（赤外線リモコン）のデバイス ID |
+| `/lazy-home/switchbot/thermometer-device-id` | 寝室の室温・湿度を測る機器（ハブ2・ハブ3・温湿度計）のデバイス ID |
+
+デバイス ID は、5 節と同じ手順で URL を `https://api.switch-bot.com/v1.1/devices` にして調べる。
+
+- エアコンは `body.infraredRemoteList` の中で `remoteType` が `Air Conditioner` のもの。その `deviceId`。
+- 室温は `body.deviceList` の中の、寝室にある `Hub 2`・`Hub 3`・`Meter` などのもの。その `deviceId`。
+
+Lambda は読み込んだ設定を実行環境が生きている間使い回すので、値を変えても、実行環境が作り直されるまでは古い値が使われることがある。
+
+### 9.3 ショートカットを作る
+
+iPhone のショートカットアプリで、ショートカット「起床時刻を送る」を作る。
+
+1. 「すべてのアラームを取得」で、睡眠スケジュール（スリープ）の次のアラームを取り出す。取り出せる時刻には日付が付かないことがある。日付は AWS 側で「次に来るその時刻」として決めるので、時刻だけでよい。
+2. 「日付をフォーマット」で、その時刻を `HH:mm` の形の文字列にする。
+3. 「ショートカットの入力」が空なら `manual`、空でなければ `auto` を変数 `source` に入れる（「if」アクション）。
+4. 「URL の内容を取得」で、`ScheduleUrl` に `POST` する。ヘッダ `X-Lazy-Home-Token` に `/lazy-home/schedule/token` の値、本文（JSON）に `wake_time`（2 の文字列）と `source`（3 の変数）を入れる。
+5. 「通知を表示」で、応答の `result` と `aircon_at` を出す（送った結果をその場で確かめるため）。
+
+次に、オートメーションに足す。
+
+- ショートカットアプリ → オートメーション → 既存の「就寝が開始されたとき」（「Sync To Sleep Schedule and Alarms」が入っているもの）を開き、その後ろに「ショートカットを実行: 起床時刻を送る」を足す。入力には任意の文字（例: `auto`）を渡す。これが自動（`auto`）の送信になる。
+- 「すぐに実行」にして、確認なしで動くようにする。
+
+起床時刻を変えたときは、睡眠スケジュールを変えてから「起床時刻を送る」を手で実行する。手で実行すると入力が空なので `manual` になり、その朝はあとから来る自動の送信より優先される（仕様 7.6）。その朝だけエアコンを使わないときは、本文を `{"cancel":true,"source":"manual"}` にする別のショートカットを手で実行する。
+
+### 9.4 動作を確かめる
+
+1. 「起床時刻を送る」を手で実行し、通知に `scheduled` と、起床時刻の 45 分前（起こす幅 30 分 + 15 分）の `aircon_at` が出ることを確かめる。
+2. 作業用ロールで、予約が置かれたことを確かめる（値は出さず、時刻と状態だけを見る）。
+
+   ```bash
+   aws scheduler get-schedule --region ap-northeast-1 --group-name lazy-home --name lazy-home-aircon \
+     --query "[ScheduleExpression,State]" --output text
+   ```
+
+3. 数分後の時刻を送って予約し、その時刻の後にロググループ `/aws/lambda/lazy-home-aircon` に判定の結果（`decision`、`room_celsius`、`humidity_percent`）が出ることを確かめる。条件に合えばエアコンがつく。
+
+AwakeSync の起こす幅が 30 分でないときは、`template.yaml` の `WAKE_WINDOW_MINUTES` を同じ値にする。

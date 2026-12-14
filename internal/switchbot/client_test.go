@@ -291,7 +291,7 @@ func TestSceneExecuteResponse_Decode(t *testing.T) {
 
 	// Arrange
 	raw := []byte(`{"statusCode":100,"body":{},"message":"success"}`)
-	var got sceneExecuteResponse
+	var got apiResponse
 
 	// Act
 	err := json.Unmarshal(raw, &got)

@@ -5,12 +5,13 @@
 ## 現状
 - Go（AWS Lambda、SAM）で稼働中。
 - 稼働中: 起床 API（`cmd/wake`）、攻撃の検知と自動停止（`cmd/guard`）、週 1 回の AWS 監査（`cmd/audit`）。
+- 実装済み・設定待ち: 起床前のエアコン（`cmd/schedule`、`cmd/aircon`）。
 - 未着手: 玄関の施錠・解錠（UC-D*）と外出・帰宅（UC-O*）。
 - 要件と仕様の正本は `docs/requirements.md`。仕様を変えるときはコードと一緒に直す。冒頭の「実装状況」の表も更新する。
 
 ## 構成
 - `cmd/<name>`: コマンドごとの main。ロジックは `handler.go` に置き、`main.go` は配線だけにする。
-- `internal/`: 設定の読み込み（SSM）、SwitchBot・LINE のクライアント。
+- `internal/`: 設定の読み込み（SSM）、SwitchBot・LINE のクライアント、エアコンの予約（EventBridge Scheduler）。
 - `template.yaml`: アプリのリソース。`infra/*.yaml`: デプロイ用・作業用の IAM ロール（手動デプロイ）。
 - 新しい種類の AWS リソースを足すときは、`infra/` のロールにその作成・タグ付けの権限と、`cmd/audit` の確認も合わせて見直す（`docs/requirements.md` 6.4.3、`docs/security-checks.md`）。
 

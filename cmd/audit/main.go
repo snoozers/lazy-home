@@ -40,12 +40,12 @@ var driftStacks = []string{"lazy-home", "lazy-home-bootstrap", "lazy-home-iam-ro
 
 // wakeSpec は起床 API のあるべき設定。template.yaml と合わせる。
 var wakeSpec = endpointSpec{
-	AppStack:     "lazy-home",
-	APILogicalID: "WakeHttpApi",
-	Route:        "POST /wake",
-	RateLimit:    1,
-	BurstLimit:   5,
-	FunctionName: "lazy-home-wake",
+	AppStack:      "lazy-home",
+	APILogicalID:  "WakeHttpApi",
+	Routes:        []string{"POST /wake", "POST /schedule"},
+	RateLimit:     1,
+	BurstLimit:    5,
+	FunctionNames: []string{"lazy-home-wake", "lazy-home-schedule"},
 }
 
 func main() {

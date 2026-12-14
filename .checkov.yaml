@@ -15,10 +15,13 @@ skip-check:
   - CKV_AWS_115
   # CKV_AWS_116 DLQ: 起床 Lambda は HTTP API からの同期呼び出しなので DLQ は使われない。失敗は LINE で通知している。
   # 停止用 Lambda は SNS からの非同期呼び出しで、失敗しても Lambda が再実行する。止める操作は繰り返しても同じ結果になり、取り残しは週 1 回の監査で見つかる。
+  # 起床時刻の受付（lazy-home-schedule）は HTTP API からの同期呼び出し。起床前のエアコン（lazy-home-aircon）は Scheduler からの非同期呼び出しで、
+  # 失敗は LINE で知らせて正常に終える。起床の朝を過ぎた再実行には意味がないので、DLQ に残しても使い道がない。
   - CKV_AWS_116
   # CKV_AWS_26 SNS トピックの暗号化: 通知の中身はアラームの名前と閾値だけで秘密を含まない。AWS 管理キーは CloudWatch アラームから使えず、
   # カスタマー管理キーは月 1 USD かかる（#6、template.yaml の AlertTopic）。
   - CKV_AWS_26
-  # CKV_AWS_173 Lambda の環境変数の KMS 暗号化: 停止用 Lambda の環境変数は関数名・API の ID・アラーム名だけで秘密を含まない（秘密は SSM）。
+  # CKV_AWS_173 Lambda の環境変数の KMS 暗号化: 停止用 Lambda の環境変数は関数名・API の ID・アラーム名だけ、起床時刻の受付の環境変数は
+  # スケジュールの名前・関数とロールの ARN・分数だけで、秘密を含まない（秘密は SSM）。
   # 保存時は既定の AWS 管理キーで暗号化される。
   - CKV_AWS_173

@@ -10,6 +10,7 @@
 | 機能 | 状況 |
 |---|---|
 | 起床: AwakeSync（Apple Watch）に起こされる前に、SwitchBot でカーテンを開ける | 稼働中 |
+| 起床前のエアコン: 就寝時に iPhone から起床時刻を受け取り、起こされうる時刻より前に、季節と室温・湿度に応じて冷房・暖房をつける | 実装済み（設定待ち） |
 | 攻撃の検知: 起床 API へのリクエストの急増を検知して LINE とメールに通知し、閾値を超えたら自動で止める | 稼働中 |
 | 定期セキュリティチェック: 依存・コード・IaC・AWS アカウントの設定を週 1 回確かめる | 稼働中 |
 | 玄関の施錠・解錠（SESAME）、外出時の家電オフ | 未着手 |
@@ -18,6 +19,8 @@
 
 ## architecture
 ```
+iPhone（就寝時）──POST /schedule──▶ API Gateway (HTTP API) ──▶ Lambda lazy-home-schedule ──▶ EventBridge Scheduler（次の朝の予約 1 つ）
+                                                                       起床の少し前 ──▶ Lambda lazy-home-aircon ──▶ SwitchBot API v1.1（室温・湿度 → エアコン）
 AwakeSync ──POST /wake──▶ API Gateway (HTTP API) ──▶ Lambda lazy-home-wake ──▶ SwitchBot API v1.1（カーテンを開けるシーン）
                                 │                          └─ 失敗したら LINE に通知
                                 ▼
@@ -31,9 +34,11 @@ AwakeSync ──POST /wake──▶ API Gateway (HTTP API) ──▶ Lambda lazy
 | パス | 中身 |
 |---|---|
 | `cmd/wake` | 起床 API の Lambda |
+| `cmd/schedule` | 起床時刻の受付（`POST /schedule`）の Lambda。エアコンの予約を Scheduler に置く |
+| `cmd/aircon` | 起床前のエアコンの Lambda（Scheduler から呼ばれる） |
 | `cmd/guard` | 攻撃を検知したときの通知・停止用 Lambda |
 | `cmd/audit` | AWS アカウントの設定を読み取りだけで確かめる監査プログラム（Lambda ではない） |
-| `internal/` | 設定の読み込み（SSM）、SwitchBot・LINE のクライアント |
+| `internal/` | 設定の読み込み（SSM）、SwitchBot・LINE のクライアント、エアコンの予約（Scheduler） |
 | `template.yaml` | アプリのリソース（SAM） |
 | `infra/` | デプロイ用ロールと作業用ロールのテンプレート（手動でデプロイ） |
 | `docs/` | 要件定義、デプロイの準備、セキュリティチェック |

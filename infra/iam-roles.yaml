@@ -152,6 +152,9 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-wake-function-boundary
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-guard-function-boundary
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-schedule-function-boundary
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-aircon-function-boundary
+                  - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-scheduler-role-boundary
               - Sid: LazyHomeParameters
                 Effect: Allow
                 Action:
@@ -191,6 +194,11 @@ Resources:
                   - apigateway:GET
                   - apigateway:PATCH
                 Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*
+              # 起床前のエアコンの予約（docs/requirements.md 7.6）を確かめる。予約の書き換えは /schedule（ショートカット）から行う。
+              - Sid: ReadAirconReservation
+                Effect: Allow
+                Action: scheduler:GetSchedule
+                Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/lazy-home/*
               # 動作確認でアラームの状態を一時的に変える（通知と自動停止が動くかを確かめる）。
               - Sid: TestAlarms
                 Effect: Allow
@@ -356,6 +364,13 @@ Resources:
                   - cloudwatch:DescribeAlarms
                   - cloudwatch:ListTagsForResource
                 Resource: "*"
+              # 起床前のエアコンのスケジュールグループのドリフト検出で使う。中のスケジュール（予約）は Lambda が作るのでスタックの外。
+              - Sid: ReadScheduleGroup
+                Effect: Allow
+                Action:
+                  - scheduler:GetScheduleGroup
+                  - scheduler:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/lazy-home
               # 上の許可では読めないが、AWS 側でポリシーの意味が変わっても秘密が読めないように明示的に拒否する。
               - Sid: DenyLazyHomeParameterValues
                 Effect: Deny

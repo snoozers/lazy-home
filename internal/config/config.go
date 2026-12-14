@@ -10,6 +10,11 @@ const (
 	ParamSwitchBotCurtainScene  = "/lazy-home/switchbot/curtain-open-scene-id"
 	ParamLineChannelAccessToken = "/lazy-home/line/channel-access-token" //nolint:gosec // SSM パラメータ名（パス）であり秘密の値そのものではない
 	ParamLineUserID             = "/lazy-home/line/user-id"
+
+	// 起床前のエアコン（仕様 7.5〜7.7）で使う。
+	ParamScheduleToken           = "/lazy-home/schedule/token" //nolint:gosec // SSM パラメータ名（パス）であり秘密の値そのものではない
+	ParamSwitchBotAirConditioner = "/lazy-home/switchbot/aircon-device-id"
+	ParamSwitchBotThermometer    = "/lazy-home/switchbot/thermometer-device-id"
 )
 
 // Config は起床 API が動作するために必要な設定値。
@@ -20,6 +25,11 @@ type Config struct {
 	SwitchBotCurtainSceneID string
 	LineChannelAccessToken  string
 	LineUserID              string
+
+	// 起床前のエアコンで使う。起床 API（Load）では読まない。
+	ScheduleToken             string
+	SwitchBotAirConditionerID string
+	SwitchBotThermometerID    string
 }
 
 // HasLineCredentials は LINE 通知に必要な値が両方揃っているかどうかを返す。
