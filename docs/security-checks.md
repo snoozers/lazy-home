@@ -21,14 +21,15 @@
 
 ## 2. 通知の流れ
 
-- 週 1 回（月曜 9:17、日本時間）の `security.yml` で失敗したジョブごとに、lazy-home に `security` ラベルの Issue を立てる（`.github/scripts/report-security-issue.sh`）。同じタイトルの Issue が開いていれば、新しく立てずにコメントを足す。直したら Issue を閉じる。
+- 週 1 回（月曜 9:17、日本時間）の `security.yml` で失敗したジョブごとに、タスク管理用の非公開リポジトリ snoozers/external-brain に `security` ラベルの Issue を立てる（`.github/scripts/report-security-issue.sh`）。タイトルは `lazy-home: セキュリティチェック: …` で、新しく立てるときは `project:lazy-home` と `status:inbox` も付ける（週次の triage に載る）。同じタイトルの Issue が開いていれば、新しく立てずにコメントを足す。直したら Issue を閉じる。
+- lazy-home は public で Issues を無効にしている。`github.token` では別のリポジトリに書けないので、external-brain への起票には Secret `SECURITY_ISSUE_TOKEN`（7 節）を使う。
 - PR と master への push では Issue を立てない（PR の画面で失敗が見える）。security のジョブはルールセットの必須チェックにしていないので、失敗していてもマージはできる。修正版がない脆弱性で、関係のない PR まで止めないため。
 - 定期実行が失敗すると、GitHub からも cron を最後に書き換えた人にメールが届く。
 - 手動で確かめるときは、Actions の画面で `security` を `Run workflow` する（Issue の起票まで同じように動く）。
 
 ### 公開しない情報
 
-lazy-home は public リポジトリなので、Issue と Actions のログは誰でも読める。
+lazy-home は public リポジトリなので、Actions のログは誰でも読める。Issue は非公開の external-brain に立てるが、本文はログと同じ内容（失敗したジョブと実行結果のリンク）にとどめる。
 
 - A〜F の結果は、公開されているコードから誰でも同じものを出せるので、そのままログに出してよい。
 - G・H の結果（ルートの MFA の有無、残っているアクセスキー、ドリフトしたリソースなど）は外からは見えない情報なので、`cmd/audit` は既定で件数だけを出す。AWS のエラーの文面（ARN を含む）も出さない。詳細は手元で `make audit`（`-detail` 付き）を実行して見る。
@@ -104,3 +105,17 @@ lazy-home は public リポジトリなので、Issue と Actions のログは�
 | Secret scanning / Push protection | 有効 |
 | Code scanning（CodeQL default setup） | 有効にする（Go と Actions） |
 | `master` のルールセット | PR 必須、`test` / `lint` / `sam` の成功が必須。`security.yml` のジョブは必須にしない |
+| Issues | 無効（通知は external-brain に起票する） |
+| Secret `SECURITY_ISSUE_TOKEN` | external-brain に起票するための fine-grained PAT（下記） |
+
+### external-brain に起票するトークン
+
+1. GitHub の Settings → Developer settings → Personal access tokens → Fine-grained tokens で新しいトークンを作る。
+   - Resource owner: `snoozers`
+   - Repository access: Only select repositories → `snoozers/external-brain` だけ
+   - Permissions: Repository permissions の Issues を Read and write（Metadata の Read は自動で付く）。ほかは付けない。
+   - Expiration: 1 年以内。期限の前にカレンダーなどで更新を忘れないようにする。
+2. lazy-home の Settings → Secrets and variables → Actions → Secrets に、リポジトリの Secret `SECURITY_ISSUE_TOKEN` として登録する。
+3. 確かめる: Actions の画面で `security` を `Run workflow` する。何か失敗していれば external-brain に Issue が立つ（何も失敗していなければ `report` ジョブは飛ばされる）。
+
+トークンが切れたり未登録だったりすると、`report` ジョブが `GH_TOKEN がありません` か認証エラーで失敗する。そのときも GitHub から定期実行の失敗のメールは届く（2 節）。

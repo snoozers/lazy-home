@@ -53,7 +53,7 @@ make audit  # AWS の設定チェックを詳細付きで実行（先に aws log
 master に push すると、Go やテンプレートが変わったときだけ GitHub Actions（`.github/workflows/deploy.yml`）が OIDC で AWS にデプロイします。AWS 側で一度だけ行う準備と、自動停止からの戻し方は [docs/deploy-setup.md](./docs/deploy-setup.md) を参照してください。
 
 ## security
-セキュリティチェックは週 1 回自動で動き、問題があれば `security` ラベルの Issue で知らせます。領域ごとの仕組みと対応の手順は [docs/security-checks.md](./docs/security-checks.md) を参照してください。
+セキュリティチェックは週 1 回自動で動き、問題があれば非公開の snoozers/external-brain に `security` ラベルの Issue で知らせます。領域ごとの仕組みと対応の手順は [docs/security-checks.md](./docs/security-checks.md) を参照してください。
 
 ## Third-party notices
 - `.claude/rules/` 配下の規約ファイルは [ECC](https://github.com/affaan-m/ECC)（Copyright (c) 2026 Affaan Mustafa）から複製したもので、MIT License の下で利用しています。ライセンス全文は [.claude/rules/LICENSE](./.claude/rules/LICENSE) を参照してください。

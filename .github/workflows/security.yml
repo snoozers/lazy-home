@@ -2,7 +2,7 @@
 # - PR と master への push: 依存の脆弱性（govulncheck）、ワークフロー（zizmor）、IaC（checkov）を検査する。
 #   ルールセットの必須チェックにはしていない（修正版のない脆弱性で関係のない PR まで止めないため）。
 # - 週 1 回の定期実行と手動実行: 上に加えて AWS の設定（cmd/audit）と、定期実行が止まりそうかを確かめ、
-#   失敗したチェックごとに security ラベルの Issue を立てる（同じ Issue が開いていればコメントを足す）。
+#   失敗したチェックごとに external-brain（非公開）へ security ラベルの Issue を立てる（同じ Issue が開いていればコメントを足す）。
 name: security
 
 on:
@@ -125,6 +125,9 @@ jobs:
       - run: go run ./cmd/audit
 
   # 定期実行・手動実行で失敗したチェックごとに Issue を立てる。PR では動かさない（PR の画面で失敗が見えるため）。
+  # lazy-home は public で Issues を無効にしているので、タスク管理用の非公開リポジトリ snoozers/external-brain に立てる。
+  # github.token では別のリポジトリに書けないため、external-brain の Issues だけに書ける fine-grained PAT を
+  # Secret SECURITY_ISSUE_TOKEN に置く（作り方と期限の更新は docs/security-checks.md の 7 節）。
   report:
     needs: [govulncheck, workflows, iac, activity, aws-audit]
     if: >-
@@ -135,15 +138,14 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write # security ラベルの Issue を立てる・コメントするため
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Open or update issues
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.SECURITY_ISSUE_TOKEN }}
+          GH_REPO: snoozers/external-brain
           NEEDS: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -162,7 +164,7 @@ jobs:
               echo "定期セキュリティチェックのジョブ \`${job}\` が失敗しました。"
               echo
               echo "- 実行結果: ${RUN_URL}"
-              echo "- 対応: docs/security-checks.md の「${section}」"
+              echo "- 対応: lazy-home の docs/security-checks.md の「${section}」"
             } >"$body"
-            .github/scripts/report-security-issue.sh "セキュリティチェック: ${title}" "$body"
+            .github/scripts/report-security-issue.sh "lazy-home: セキュリティチェック: ${title}" "$body"
           done
