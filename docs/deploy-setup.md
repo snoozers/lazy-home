@@ -189,7 +189,7 @@ aws ssm describe-parameters --region ap-northeast-1 \
 
 ### 4.1 通知先のメールアドレスを登録する
 
-攻撃の検知（8 節）の通知を受け取るメールアドレスを登録する。6 節のデプロイで、このアドレスへのメールの購読（`template.yaml` の `AlertEmailSubscription`）が作られる。登録していないと 6 節のデプロイが失敗する。
+攻撃の検知（8 節）の通知を受け取るメールアドレスを登録する。6 節のデプロイで、このアドレスへのメールの購読（`template.yaml` の `AlertEmail`）が作られる。登録していないと 6 節のデプロイが失敗する。
 
 アドレスもリポジトリと CI には置かない。SecureString は `AWS::SNS::Subscription` から読めないので String にする。値を読めるのは作業用ロールとデプロイ用ロール（このパラメータだけ）で、閲覧用・監査用ロールには読ませない。
 
@@ -247,7 +247,7 @@ TOPIC_ARN=$(aws cloudformation describe-stacks --region ap-northeast-1 --stack-n
 aws sns list-subscriptions-by-topic --region ap-northeast-1 --topic-arn "$TOPIC_ARN" \
   --query "Subscriptions[].[Protocol,SubscriptionArn]" --output table
 aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name lazy-home \
-  --logical-resource-id AlertEmailSubscription --query "StackResourceDetail.PhysicalResourceId" --output text
+  --logical-resource-id AlertEmail --query "StackResourceDetail.PhysicalResourceId" --output text
 ```
 
 次の 3 つを満たせばよい。
@@ -256,7 +256,7 @@ aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name 
 - `email` の行の ARN が `PendingConfirmation` でない
 - `email` の行の ARN が、最後のコマンドの出力と同じ
 
-リンクが切れて購読が消えたときは、8.1 の「アドレスを変えるとき」の 2. と 3. で作り直す（アドレスは同じでよい）。
+リンクが切れたり、購読のメールの配信停止のリンクを開いたりして購読が消えたときは、8.1 の「アドレスを変えるとき」の 2. と 3. で作り直す（アドレスは同じでよい）。
 
 通知が実際に届くことは、8.5 で確かめる。
 
@@ -266,14 +266,14 @@ aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name 
 
 ### 8.1 メールの購読
 
-通知先のメールの購読は、`template.yaml` の `AlertEmailSubscription` でスタックが管理する。アドレスは SSM の `/lazy-home/alert/email`（4.1 で登録）から、デプロイのときに CloudFormation が読む。購読は手で足さない。手で足した購読は、監査（`make audit`）で `AlertTopic` のドリフトとして報告される。
+通知先のメールの購読は、`template.yaml` の `AlertEmail` でスタックが管理する。アドレスは SSM の `/lazy-home/alert/email`（4.1 で登録）から、デプロイのときに CloudFormation が読む。購読は手で足さない。手で足した購読は、監査（`make audit`）で `AlertTopic` のドリフトとして報告される。
 
 SNS の購読にはタグを付けられない（`project=lazy-home` のタグの対象外）。購読そのものに料金はかからない。
 
 **アドレスを変えるとき**
 
 1. 4.1 のコマンドに `--overwrite` を付けて、新しいアドレスを登録する。パラメータの値を変えただけでは、購読は変わらない（CloudFormation は SSM の値の変化を検出しない）。
-2. `template.yaml` の `AlertEmailSubscription` の論理 ID を変える変更を、master にマージする。新しいアドレスの購読ができ、古い購読はデプロイの最後に消える。
+2. `template.yaml` の `AlertEmail` の論理 ID を変える変更を、master にマージする。この手順書の 6.1 のコマンドの論理 ID も、同じ変更で合わせる。新しいアドレスの購読ができ、古い購読はデプロイの最後に消える。
 3. 6.1 で確定して確かめる。確定するまで、メールの通知は届かない。
 
 ### 8.3 止まったときに戻す
