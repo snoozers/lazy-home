@@ -34,6 +34,10 @@ Parameters:
     Type: String
     Default: lazy-home-
     Description: アプリのスタックが作る CloudWatch アラームの名前の接頭辞
+  AlertEmailParameterName:
+    Type: String
+    Default: /lazy-home/alert/email
+    Description: 通知先のメールアドレスを置く SSM パラメータ名（template.yaml の AlertEmailSubscription の動的参照と合わせる）
 
 Resources:
   # 関数のロールの権限境界。関数のロールが持てる権限の上限で、ロールにどんなポリシーを付けても、これを超えた操作はできない。
@@ -375,7 +379,7 @@ Resources:
                 Condition:
                   StringEquals:
                     iam:PassedToService: lambda.amazonaws.com
-              # 通知先のトピック。購読の追加は停止用 Lambda に限る（メールの購読は人が作業用ロールで登録する）。
+              # 通知先のトピック。購読の追加は、停止用 Lambda と email（template.yaml の AlertEmailSubscription）に限る。
               - Sid: AlertTopic
                 Effect: Allow
                 Action:
@@ -398,13 +402,31 @@ Resources:
                   StringEquals:
                     sns:Protocol: lambda
                     sns:Endpoint: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GuardFunctionName}
+              # email の購読（AlertEmailSubscription）。アドレスは条件で固定しない（master に書き込めれば停止用 Lambda からも
+              # 同じ通知を外へ送れるので守りは増えず、アドレスの写しが IAM ポリシーに入るため）。email 以外のプロトコルは許さない。
+              - Sid: AlertTopicSubscribeEmail
+                Effect: Allow
+                Action: sns:Subscribe
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}
+                Condition:
+                  StringEquals:
+                    sns:Protocol: email
+              # 購読の読み取り・更新・削除。CloudFormation の公開スキーマの AWS::SNS::Subscription の handlers に合わせた
+              # （iam:GetRole / iam:PassRole は SubscriptionRoleArn を使うときだけ要るので与えない）。
+              # SNS のリソースの型はトピックだけで、これらの操作もトピックの ARN で評価される（サービス認可リファレンス）。
+              # 購読の ARN（トピックの ARN の後ろに :<ID>）を書いても一致しない。
               - Sid: AlertTopicSubscriptions
                 Effect: Allow
                 Action:
                   - sns:Unsubscribe
                   - sns:GetSubscriptionAttributes
                   - sns:SetSubscriptionAttributes
-                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}:*
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}
+              # AlertEmailSubscription の Endpoint の動的参照（{{resolve:ssm:...}}）を解決する。読めるのはこのパラメータだけ。
+              - Sid: AlertEmailParameter
+                Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${AlertEmailParameterName}
               - Sid: Alarms
                 Effect: Allow
                 Action:

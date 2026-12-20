@@ -490,7 +490,7 @@ AWS Budgets の予算 `LazyHome` で、lazy-home の月の費用を見張る。�
 
 ### 8.3 通知と自動停止
 
-- 通知先は SNS トピック `lazy-home-alerts`。メール（購読は手動で登録し、アドレスはリポジトリに置かない）と、停止用 Lambda `lazy-home-guard` が購読する。トピックに送れるのは CloudWatch アラームだけ（トピックのポリシー）。
+- 通知先は SNS トピック `lazy-home-alerts`。メールと、停止用 Lambda `lazy-home-guard` が購読する。どちらの購読もスタック（`template.yaml`）で管理する。メールのアドレスはリポジトリに置かず、SSM の String パラメータ `/lazy-home/alert/email` からデプロイのときに読む。手で足された購読は、監査のドリフト検出（`cmd/audit`）で `AlertTopic` の差として見つかる。トピックに送れるのは CloudWatch アラームだけ（トピックのポリシー）。
 - `lazy-home-guard` は、トピックに届いたものを LINE に転送する。停止のアラームのときは、先に次の2つを行ってから LINE に結果を送る。
   1. 起床 Lambda（`lazy-home-wake`）の予約同時実行数を 0 にする。Lambda と CloudWatch Logs の利用料が止まる。
   2. HTTP API の既定のエンドポイント（`execute-api`）を無効にする。API Gateway に届くリクエストを止める。
@@ -502,6 +502,7 @@ AWS Budgets の予算 `LazyHome` で、lazy-home の月の費用を見張る。�
 
 ### 8.4 確かめられていないこと
 
+- スタックで管理する購読（`AWS::SNS::Subscription`）が、ドリフト検出で `AlertTopic` の差に数えられないこと。停止用 Lambda の購読の観察から推したもので、メールの購読をスタックに移したあと `make audit` で確かめる。
 - 呼び出し制限で 429 を返したリクエストや、既定のエンドポイントを無効にしたあとのリクエストに、API Gateway の料金がかかるかどうか。AWS の公式な記述が見つからなかった。かかる前提で、エンドポイントの無効化まで行う。
 
 ## 参考

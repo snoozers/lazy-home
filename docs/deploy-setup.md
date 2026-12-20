@@ -18,12 +18,12 @@
 
 ## 0. 作業用ロールを用意する
 
-人の手作業（この手順の 1〜5 節、準備用スタックの更新、SSM の値の変更）は、作業用ロール `lazy-home-operator` で行う。ルートユーザーでは作業しない。IAM ユーザーに権限を付けたり外したりもしない。
+人の手作業（この手順の 2〜6 節、準備用スタックの更新、SSM の値の変更）は、作業用ロール `lazy-home-operator` で行う。ルートユーザーでは作業しない。IAM ユーザーに権限を付けたり外したりもしない。
 
 - IAM ユーザー `lazy-home` が常時持つ権限は、作業用ロール・閲覧用ロールを引き受けることと自分の MFA の管理、`aws login` に必要な AWS 管理ポリシー `SignInLocalDevelopmentAccess` だけ。アクセスキーは作らない。
 - コンソールで画面を眺めるだけのときは、閲覧用ロール `lazy-home-viewer`（AWS 管理ポリシー `ViewOnlyAccess`）を使う。設定や一覧は見られるが、データの中身（SSM の値、S3 のオブジェクトなど）は読めない。
 - 作業用ロール・閲覧用ロールは、MFA を通してサインインしたときだけ引き受けられる（信頼ポリシーの `aws:MultiFactorAuthPresent`）。CLI では `aws login` でサインインする。`aws login` の認証情報はこの条件を満たす。
-- 作業用ロールの権限で作れる・変えられる IAM の対象は、GitHub 用の OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけ。ほかに `/lazy-home/*` の SSM パラメータを登録できる。アプリのスタック `lazy-home` は、読む（`DescribeStacks` / `DescribeStackResource`。8.2・8.3 で使う）ことと、初回の作成に失敗した空のスタックを消す（6 節）ことだけができ、変更はできない。`AdministratorAccess` や `IAMFullAccess` は付けない。中身は `infra/iam-roles.yaml` が正本。
+- 作業用ロールの権限で作れる・変えられる IAM の対象は、GitHub 用の OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけ。ほかに `/lazy-home/*` の SSM パラメータを登録できる。アプリのスタック `lazy-home` は、読む（`DescribeStacks` / `DescribeStackResource`。6.1・8.3 で使う）ことと、初回の作成に失敗した空のスタックを消す（6 節）ことだけができ、変更はできない。`AdministratorAccess` や `IAMFullAccess` は付けない。中身は `infra/iam-roles.yaml` が正本。
 
 ### 0.1 ロールのスタックをデプロイする（最初の一度と、ロールの権限を変えるときだけ）
 
@@ -84,20 +84,9 @@ aws sts get-caller-identity                 # Arn が assumed-role/lazy-home-ope
 - 作業用ロールの権限は対象をデプロイ用ロールなどに絞っているが、それでも強い。ロールを作り（信頼ポリシーはこのとき決まる）、インラインポリシーを付けられるので、その気になれば自分が引き受けられるロールを作って権限を広げられる。CloudFormation は呼び出し元の権限でロールを作るため、これより弱くはできない。だから常時の権限にはせず、MFA 付きでロールを引き受けたときだけ使えるようにしている。
 - 信頼ポリシーの更新（`iam:UpdateAssumeRolePolicy`）は初回の作成には要らないので入れていない。リポジトリ名やブランチを変えて 2 節を流し直すときだけ、ルートユーザーで `infra/iam-roles.yaml` に一時的に足して 0.1 節を流し、終わったら戻す。
 
-## 1. 手動で作った OIDC プロバイダがあれば削除する
-
-同じ URL（`token.actions.githubusercontent.com`）のプロバイダはアカウントに 1 つしか作れない。手動で作ったものが残っていると、2 節のデプロイが失敗する。まだ何からも参照していなければ削除してよい。
-
-```bash
-aws iam list-open-id-connect-providers
-```
-
-```bash
-aws iam delete-open-id-connect-provider \
-  --open-id-connect-provider-arn arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com
-```
-
 ## 2. 準備用スタックをデプロイする
+
+GitHub の OIDC プロバイダは、同じ URL（`token.actions.githubusercontent.com`）のものをアカウントに 1 つしか作れない。ほかのスタックや手作業で作ったものがアカウントにあると、このデプロイは失敗する。
 
 ```bash
 aws cloudformation deploy \
@@ -136,7 +125,7 @@ aws cloudformation deploy \
 - 停止用 Lambda（`lazy-home-guard`、8 節）のロールの権限境界 `lazy-home-guard-function-boundary`
   - 許すのは、起床 Lambda の予約同時実行数の変更（`lambda:PutFunctionConcurrency`）、HTTP API の更新（`apigateway:PATCH`）、`/lazy-home/line/*` の読み取り、自分のロググループへの書き込みだけ。
   - デプロイ用ロールは、`lazy-home-GuardFunctionRole-*` にこの境界が付いているときだけ権限を与えられる（起床 Lambda のロールと同じ作り）。境界は関数ごとに分けていて、起床 Lambda のロールに停止用の境界を付けることはできない。
-  - デプロイ用ロールは、通知先のトピック `lazy-home-alerts`、名前が `lazy-home-` で始まる CloudWatch アラーム、停止用 Lambda とそのロググループも扱える。トピックに購読を足せるのは停止用 Lambda だけ。停止用 Lambda を SNS 以外から動かす操作（直接の実行、関数 URL、SNS 以外への実行許可の追加）は禁止している。
+  - デプロイ用ロールは、通知先のトピック `lazy-home-alerts`、名前が `lazy-home-` で始まる CloudWatch アラーム、停止用 Lambda とそのロググループも扱える。トピックに足せる購読は、停止用 Lambda と email だけ（email のアドレスは SSM の `/lazy-home/alert/email` から読み、そのパラメータだけを読める）。停止用 Lambda を SNS 以外から動かす操作（直接の実行、関数 URL、SNS 以外への実行許可の追加）は禁止している。
 
 権限を変えるとき（初回のデプロイで `AccessDenied` が出て足りない操作を足すときなど）は、`infra/bootstrap.yaml` を直して同じコマンドを流す。足すのはエラーに出た操作だけにし、リソースを絞る。
 
@@ -198,6 +187,20 @@ aws ssm describe-parameters --region ap-northeast-1 \
   --query "Parameters[].Name"
 ```
 
+### 4.1 通知先のメールアドレスを登録する
+
+攻撃の検知（8 節）の通知を受け取るメールアドレスを登録する。6 節のデプロイで、このアドレスへのメールの購読（`template.yaml` の `AlertEmailSubscription`）が作られる。登録していないと 6 節のデプロイが失敗する。
+
+アドレスもリポジトリと CI には置かない。SecureString は `AWS::SNS::Subscription` から読めないので String にする。値を読めるのは作業用ロールとデプロイ用ロール（このパラメータだけ）で、閲覧用・監査用ロールには読ませない。
+
+```bash
+printf 'email: '; read -r EMAIL
+aws ssm put-parameter --region ap-northeast-1 --type String --name /lazy-home/alert/email --value "$EMAIL"
+unset EMAIL
+```
+
+登録できたかどうかは、4 節の `describe-parameters` で名前が出ることで確かめる。
+
 ## 5. カーテンを開けるシーンの ID を調べる
 
 SwitchBot アプリで、カーテンを開けるシーン（手動実行のもの）を先に作っておく。そのうえで `GET /v1.1/scenes` を呼ぶと、シーンの一覧が ID つきで返る。Mac に入っている `curl` と `openssl` だけで呼べる。
@@ -232,45 +235,46 @@ aws cloudformation delete-stack --region ap-northeast-1 --stack-name lazy-home
 aws cloudformation wait stack-delete-complete --region ap-northeast-1 --stack-name lazy-home
 ```
 
-## 7. 後片付け
+### 6.1 メールの購読を確定する
 
-権限の付け外しはないので、後片付けは要らない。作業用ロールのセッションは 1 時間で切れる。以降のデプロイは GitHub Actions がデプロイ用ロールで行う。準備用スタックを更新するとき（2 節）や SSM の値を変えるときは、0.3 節の手順で作業用ロールを引き受けてから行う。
+デプロイが終わると、4.1 で登録したアドレスに確認のメールが届く。本文のリンクを開いて確定する。リンクは 48 時間で切れ、確定されなかった購読は SNS が消すので、すぐに開く。確定するまで、メールの通知は届かない（LINE には届く）。
 
-ルートユーザーを使うのは、ロールのスタック `lazy-home-iam-roles` を更新するとき（0.1 節）と、ルートユーザーにしかできない作業のときだけ。
+確定できたかを、アドレスを出さずに確かめる。
+
+```bash
+TOPIC_ARN=$(aws cloudformation describe-stacks --region ap-northeast-1 --stack-name lazy-home \
+  --query "Stacks[0].Outputs[?OutputKey=='AlertTopicArn'].OutputValue" --output text)
+aws sns list-subscriptions-by-topic --region ap-northeast-1 --topic-arn "$TOPIC_ARN" \
+  --query "Subscriptions[].[Protocol,SubscriptionArn]" --output table
+aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name lazy-home \
+  --logical-resource-id AlertEmailSubscription --query "StackResourceDetail.PhysicalResourceId" --output text
+```
+
+次の 3 つを満たせばよい。
+
+- 表に `email` の行が 1 つだけある（ほかに `lambda` の行が 1 つある。停止用 Lambda の購読）
+- `email` の行の ARN が `PendingConfirmation` でない
+- `email` の行の ARN が、最後のコマンドの出力と同じ
+
+リンクが切れて購読が消えたときは、8.1 の「アドレスを変えるとき」の 2. と 3. で作り直す（アドレスは同じでよい）。
+
+通知が実際に届くことは、8.5 で確かめる。
 
 ## 8. 攻撃の検知と対処（自動停止）
 
 仕様は `docs/requirements.md`「8. 攻撃の検知と対処」。API へのリクエストが急増すると、SNS トピック `lazy-home-alerts` に通知が届き、メールと LINE（停止用 Lambda `lazy-home-guard` が転送）で知らせる。5 分間に 150 件以上になると、停止用 Lambda が起床 API を止める。
 
-### 8.1 入れるときの順番（最初の一度）
+### 8.1 メールの購読
 
-権限が先に要るので、次の順に行う。逆にすると、デプロイが権限不足で失敗する。
-
-1. ルートユーザーで、ロールのスタックを更新する（0.1 節のコマンド）。作業用ロールが、停止用の権限境界を作り、メールの購読を登録し、止めた状態から戻せるようになる。
-2. 作業用ロールで、準備用スタックを更新する（2 節のコマンド）。停止用の権限境界ができ、デプロイ用ロールの権限が増える。権限が足りずに `UPDATE_ROLLBACK_FAILED` になったら、2 節の戻し方（ルートで 1. を直して流し直す → ロールバックを続ける → もう一度流す）に従う。
-3. アプリのスタックの変更を master にマージする。GitHub Actions がトピック、アラーム、停止用 Lambda をデプロイする。
-4. 下の 8.2 で、メールの購読を登録する。
-
-### 8.2 メールの購読を登録する
-
-メールアドレスはリポジトリと CI に置かないので、手で登録する。登録すると確認のメールが届くので、本文のリンクを開いて確定する。
-
-```bash
-TOPIC_ARN=$(aws cloudformation describe-stacks --region ap-northeast-1 --stack-name lazy-home \
-  --query "Stacks[0].Outputs[?OutputKey=='AlertTopicArn'].OutputValue" --output text)
-printf 'email: '; read -r EMAIL
-aws sns subscribe --region ap-northeast-1 --topic-arn "$TOPIC_ARN" --protocol email --notification-endpoint "$EMAIL"
-unset EMAIL
-```
+通知先のメールの購読は、`template.yaml` の `AlertEmailSubscription` でスタックが管理する。アドレスは SSM の `/lazy-home/alert/email`（4.1 で登録）から、デプロイのときに CloudFormation が読む。購読は手で足さない。手で足した購読は、監査（`make audit`）で `AlertTopic` のドリフトとして報告される。
 
 SNS の購読にはタグを付けられない（`project=lazy-home` のタグの対象外）。購読そのものに料金はかからない。
 
-確定できたかは、購読の一覧で `SubscriptionArn` が `PendingConfirmation` でなくなっていることで確かめる。
+**アドレスを変えるとき**
 
-```bash
-aws sns list-subscriptions-by-topic --region ap-northeast-1 --topic-arn "$TOPIC_ARN" \
-  --query "Subscriptions[].[Protocol,SubscriptionArn]" --output table
-```
+1. 4.1 のコマンドに `--overwrite` を付けて、新しいアドレスを登録する。パラメータの値を変えただけでは、購読は変わらない（CloudFormation は SSM の値の変化を検出しない）。
+2. `template.yaml` の `AlertEmailSubscription` の論理 ID を変える変更を、master にマージする。新しいアドレスの購読ができ、古い購読はデプロイの最後に消える。
+3. 6.1 で確定して確かめる。確定するまで、メールの通知は届かない。
 
 ### 8.3 止まったときに戻す
 
