@@ -253,6 +253,7 @@ env.json
 .claude/*
 !.claude/settings.json
 !.claude/rules/
+!.claude/skills/
 .harness-worktrees/
 .claude-plugin/
 
