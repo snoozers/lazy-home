@@ -413,13 +413,15 @@ Resources:
                     sns:Protocol: email
               # 購読の読み取り・更新・削除。CloudFormation の公開スキーマの AWS::SNS::Subscription の handlers に合わせた
               # （iam:GetRole / iam:PassRole は SubscriptionRoleArn を使うときだけ要るので与えない）。
+              # SNS のリソースの型はトピックだけで、これらの操作もトピックの ARN で評価される（サービス認可リファレンス）。
+              # 購読の ARN（トピックの ARN の後ろに :<ID>）を書いても一致しない。
               - Sid: AlertTopicSubscriptions
                 Effect: Allow
                 Action:
                   - sns:Unsubscribe
                   - sns:GetSubscriptionAttributes
                   - sns:SetSubscriptionAttributes
-                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}:*
+                Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AlertTopicName}
               # AlertEmailSubscription の Endpoint の動的参照（{{resolve:ssm:...}}）を解決する。読めるのはこのパラメータだけ。
               - Sid: AlertEmailParameter
                 Effect: Allow
