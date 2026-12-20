@@ -95,9 +95,15 @@ Resources:
                   - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:changeSet/*
               - Sid: FailedAppStackCleanup
                 Effect: Allow
+                Action: cloudformation:DeleteStack
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
+              # アプリのスタックを読むだけ（変更はできない）。手順書の 8.2（出力の AlertTopicArn）、8.3（API の ID）、
+              # 6 節（削除の完了を待つ wait stack-delete-complete）で使う。
+              - Sid: AppStackRead
+                Effect: Allow
                 Action:
-                  - cloudformation:DeleteStack
                   - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackResource
                 Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
               - Sid: CloudFormationRead
                 Effect: Allow
@@ -314,6 +320,8 @@ Resources:
                 Action: apigateway:GET
                 Resource: "*"
               # GetPolicy / ListFunctions / ListFunctionUrlConfigs は cmd/audit が使い、残りは関数のドリフト検出で使う。
+              # ドリフト検出の分は、CloudFormation の公開スキーマの AWS::Lambda::Function の handlers.read.permissions に合わせた。
+              # そのうち kms:Decrypt は、環境変数をカスタマー管理キーで暗号化していないので要らない。
               # 関数のコードはリポジトリで公開しており、環境変数に秘密を置いていない（秘密は SSM）。
               - Sid: ReadLambdaSettings
                 Effect: Allow
@@ -322,6 +330,7 @@ Resources:
                   - lambda:GetFunctionConfiguration
                   - lambda:GetFunctionCodeSigningConfig
                   - lambda:GetFunctionRecursionConfig
+                  - lambda:GetFunctionScalingConfig
                   - lambda:GetRuntimeManagementConfig
                   - lambda:GetPolicy
                   - lambda:ListFunctions
@@ -329,12 +338,16 @@ Resources:
                   - lambda:ListTags
                 Resource: "*"
               # アプリのスタックのロググループのドリフト検出で使う。設定だけを読み、ログの中身（GetLogEvents など）は読まない。
+              # CloudFormation の公開スキーマの AWS::Logs::LogGroup の handlers.read.permissions に合わせた（1 つでも欠けると検出が失敗する）。
               - Sid: ReadLogGroupSettings
                 Effect: Allow
                 Action:
                   - logs:DescribeLogGroups
                   - logs:ListTagsForResource
                   - logs:ListTagsLogGroup
+                  - logs:GetDataProtectionPolicy
+                  - logs:DescribeIndexPolicies
+                  - logs:DescribeResourcePolicies
                 Resource: "*"
               # 攻撃の検知と対処（docs/requirements.md 8 章）のリソースのドリフト検出で使う。設定だけを読む
               # （SNS で送られたメッセージや、アラームの履歴の中身は読まない）。

@@ -23,7 +23,7 @@
 - IAM ユーザー `lazy-home` が常時持つ権限は、作業用ロール・閲覧用ロールを引き受けることと自分の MFA の管理、`aws login` に必要な AWS 管理ポリシー `SignInLocalDevelopmentAccess` だけ。アクセスキーは作らない。
 - コンソールで画面を眺めるだけのときは、閲覧用ロール `lazy-home-viewer`（AWS 管理ポリシー `ViewOnlyAccess`）を使う。設定や一覧は見られるが、データの中身（SSM の値、S3 のオブジェクトなど）は読めない。
 - 作業用ロール・閲覧用ロールは、MFA を通してサインインしたときだけ引き受けられる（信頼ポリシーの `aws:MultiFactorAuthPresent`）。CLI では `aws login` でサインインする。`aws login` の認証情報はこの条件を満たす。
-- 作業用ロールの権限で作れる・変えられる IAM の対象は、GitHub 用の OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけ。ほかに `/lazy-home/*` の SSM パラメータを登録できる。`AdministratorAccess` や `IAMFullAccess` は付けない。中身は `infra/iam-roles.yaml` が正本。
+- 作業用ロールの権限で作れる・変えられる IAM の対象は、GitHub 用の OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけ。ほかに `/lazy-home/*` の SSM パラメータを登録できる。アプリのスタック `lazy-home` は、読む（`DescribeStacks` / `DescribeStackResource`。8.2・8.3 で使う）ことと、初回の作成に失敗した空のスタックを消す（6 節）ことだけができ、変更はできない。`AdministratorAccess` や `IAMFullAccess` は付けない。中身は `infra/iam-roles.yaml` が正本。
 
 ### 0.1 ロールのスタックをデプロイする（最初の一度と、ロールの権限を変えるときだけ）
 
@@ -276,7 +276,7 @@ aws sns list-subscriptions-by-topic --region ap-northeast-1 --topic-arn "$TOPIC_
 
 LINE に「起床 API を止めました」と届いたら、まず CloudWatch のメトリクスやロググループで、どれだけ呼ばれたかを確かめる。合言葉が漏れた疑いがあれば、戻す前に 8.4 で入れ替える。
 
-止めた状態は CloudFormation の外での変更なので、デプロイしても元に戻らない。作業用ロールで次の 2 つを行う。
+止めた状態は CloudFormation の外での変更なので、デプロイしても元に戻らない。作業用ロールで次の 2 つを行う（1 行目の API の ID は、アプリのスタックの読み取り権限 `AppStackRead` で引く）。
 
 ```bash
 API_ID=$(aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name lazy-home \

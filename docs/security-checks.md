@@ -64,6 +64,7 @@ lazy-home は public リポジトリなので、Issue と Actions のログは�
   - 起床 API の既定のエンドポイントが無効: 攻撃を検知して自動停止したまま（`docs/requirements.md` 8.3）。原因を確かめてから `docs/deploy-setup.md` 8.3 の手順で戻す。
   - 起床 API の設定、外から呼べる入口: 手で足された API、Function URL、リソースポリシーを消す。`template.yaml` を変えたなら `wakeSpec`（`cmd/audit/main.go`）も合わせる。
   - 「チェックを最後まで実行できませんでした」: 多くは監査用ロールの権限不足。`make audit` で AWS のエラーを見て、`infra/iam-roles.yaml` の `AuditRole` に読み取りの権限を足す。
+  - 「ドリフト検出が失敗しました」（`Access denied for operation ...`）: ドリフト検出は監査用ロールの権限で各リソースを読む。そのリソースの種類の読み取りに要る権限（CloudFormation の公開スキーマの `handlers.read.permissions`）を `AuditRole` に足す。スタックに新しい種類のリソースを足したときも、同じように照らし合わせる。
 
 ## 6. AWS 側の準備（一度だけ）
 
