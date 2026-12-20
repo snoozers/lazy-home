@@ -5,7 +5,7 @@
 
 # ベースは Docker Hardened Images の Go（-dev 系）。タグは読みやすさのため、実体は digest で固定する。
 # Go のバージョンを上げるときは go.mod の go ディレクティブも合わせる（CI は go.mod から Go を入れる）。
-FROM dhi.io/golang:1.27.4-debian13-dev@sha256:776023be6bf046b08228674d7b8253acbc08e29caa67d77c844863fe40908e06
+FROM dhi.io/golang:1.27.5-debian13-dev@sha256:96d806c2db501bfef331362e2e63e046978fe86702beae0024cf0b243eb03bbd
 
 # バージョンを上げるときは .github/workflows/ci.yml の golangci-lint のバージョンも合わせる。
 ARG GOLANGCI_LINT_VERSION=v2.15.0
