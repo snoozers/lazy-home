@@ -54,7 +54,7 @@ Resources:
 
   # ---- 攻撃の検知と対処（仕様は docs/requirements.md「8. 攻撃の検知と対処」）----
 
-  # 通知先。購読はメール（AlertEmailSubscription）と停止用 Lambda（GuardFunction の Events）で、どちらもこのスタックで管理する。
+  # 通知先。購読はメール（AlertEmail）と停止用 Lambda（GuardFunction の Events）で、どちらもこのスタックで管理する。
   # 中身はアラームの名前と閾値だけで秘密を含まないため、KMS での暗号化はしない
   # （AWS 管理キーは CloudWatch から使えず、カスタマー管理キーは月 1 USD かかる）。
   AlertTopic:
@@ -66,7 +66,7 @@ Resources:
   # （SecureString を読む ssm-secure は AWS::SNS::Subscription では使えない）。登録の手順は docs/deploy-setup.md 4.1 と 6.1。
   # 購読をスタックで管理すると、手で足された購読は AlertTopic のドリフトとして監査（cmd/audit）に出る。
   # パラメータの値を変えただけでは購読は変わらない。変えるときは docs/deploy-setup.md 8.1 の手順で行う（Endpoint の変更は作り直しになる）。
-  AlertEmailSubscription:
+  AlertEmail:
     Type: AWS::SNS::Subscription
     Properties:
       TopicArn: !Ref AlertTopic
