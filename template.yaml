@@ -63,9 +63,9 @@ Resources:
       TopicName: lazy-home-alerts
 
   # 通知先のメール。アドレスはリポジトリに置かず、SSM の String パラメータ /lazy-home/alert/email から読む
-  # （SecureString を読む ssm-secure は AWS::SNS::Subscription では使えない）。登録の手順は docs/deploy-setup.md 8.2。
+  # （SecureString を読む ssm-secure は AWS::SNS::Subscription では使えない）。登録の手順は docs/deploy-setup.md 4.1 と 6.1。
   # 購読をスタックで管理すると、手で足された購読は AlertTopic のドリフトとして監査（cmd/audit）に出る。
-  # パラメータの値を変えただけでは購読は変わらない。変えるときは 8.2 の手順でスタックを更新する（Endpoint の変更は作り直しになる）。
+  # パラメータの値を変えただけでは購読は変わらない。変えるときは docs/deploy-setup.md 8.1 の手順で行う（Endpoint の変更は作り直しになる）。
   AlertEmailSubscription:
     Type: AWS::SNS::Subscription
     Properties:
