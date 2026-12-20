@@ -54,13 +54,24 @@ Resources:
 
   # ---- 攻撃の検知と対処（仕様は docs/requirements.md「8. 攻撃の検知と対処」）----
 
-  # 通知先。メールの購読は手動で登録する（アドレスをリポジトリに置かない）。
+  # 通知先。購読はメール（AlertEmailSubscription）と停止用 Lambda（GuardFunction の Events）で、どちらもこのスタックで管理する。
   # 中身はアラームの名前と閾値だけで秘密を含まないため、KMS での暗号化はしない
   # （AWS 管理キーは CloudWatch から使えず、カスタマー管理キーは月 1 USD かかる）。
   AlertTopic:
     Type: AWS::SNS::Topic
     Properties:
       TopicName: lazy-home-alerts
+
+  # 通知先のメール。アドレスはリポジトリに置かず、SSM の String パラメータ /lazy-home/alert/email から読む
+  # （SecureString を読む ssm-secure は AWS::SNS::Subscription では使えない）。登録の手順は docs/deploy-setup.md 8.2。
+  # 購読をスタックで管理すると、手で足された購読は AlertTopic のドリフトとして監査（cmd/audit）に出る。
+  # パラメータの値を変えただけでは購読は変わらない。変えるときは 8.2 の手順でスタックを更新する（Endpoint の変更は作り直しになる）。
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: "{{resolve:ssm:/lazy-home/alert/email}}"
 
   # トピックのポリシーを置くと既定のポリシー（アカウント全体に許可）が置き換わる。送信を許すのは CloudWatch アラームだけにする。
   AlertTopicPolicy:
@@ -194,5 +205,5 @@ Outputs:
     Description: AwakeSync の Rest-API 自動化に設定する URL
     Value: !Sub https://${WakeHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/wake
   AlertTopicArn:
-    Description: 通知先の SNS トピック（メールの購読の登録に使う）
+    Description: 通知先の SNS トピック（購読の確認に使う）
     Value: !Ref AlertTopic
