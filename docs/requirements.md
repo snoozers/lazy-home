@@ -387,7 +387,7 @@ AWS Budgets の予算 `LazyHome` で、lazy-home の月の費用を見張る。�
 
 - lazy-home の AWS リソースには、すべてタグ `project=lazy-home` を付ける。付いていないリソースの費用は予算に入らない。
 - CloudFormation のスタックは、デプロイのときにスタックへタグを付ける（`aws cloudformation deploy` の `--tags project=lazy-home`）。スタックのタグは、タグを付けられる中のリソースすべてに広がるので、テンプレートのリソースごとには書かない。`--tags` はデプロイのたびに必ず付ける。タグを指定せずに更新すると、スタックのタグが外れることがある。
-- スタックのタグを付けるには、デプロイする人・ロールに `cloudformation:TagResource` / `UntagResource` と、中のリソースの種類ごとのタグ付けの権限（`lambda:TagResource`、`iam:TagRole` など）が要る。新しい種類のリソースを足すときは、デプロイ用ロール（`infra/bootstrap.yaml`）や作業用ロール（`infra/iam-roles.yaml`）にその種類のタグ付けの権限も足す。足りない権限と余っている権限は `make permcheck` が見つける（`docs/permission-check.md`）。
+- スタックのタグを付けるには、デプロイする人・ロールに `cloudformation:TagResource` / `UntagResource` と、中のリソースの種類ごとのタグ付けの権限（`lambda:TagResource`、`iam:TagRole` など）が要る。新しい種類のリソースを足すときは、デプロイ用ロール（`infra/bootstrap.yaml`）や作業用ロール（`infra/iam-roles.yaml`）にその種類のタグ付けの権限も足す。足りない権限と余っている権限は `make permcheck` が見つける（`docs/permission-check.md`）。手順書のコマンドが、実行するロールの権限で足りるかも同じコマンドが調べる（同 8 節）。
 - CloudFormation の外で作るリソースには、作るときに手でタグを付ける。
 
 タグで拾えない費用（予算に入らない）:

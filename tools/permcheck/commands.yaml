@@ -1,0 +1,179 @@
+# 手順書のコマンドと、実行するロールに要る IAM の操作の対応表。make permcheck と make permcheck-runbook が読む。
+# 書き方は docs/permission-check.md 8 節。ここに無いコマンドやオプションは、推測せずに「未検証」になる。
+
+# 検証する手順書。ほかの docs/*.md と README.md に aws コマンドを書くと、ここに足すよう指摘される。
+runbooks: [docs/deploy-setup.md, docs/security-checks.md]
+
+# 手順書の目印（<!-- permcheck: role=… -->）に書くロール。
+roles:
+  operator: {template: infra/iam-roles.yaml, resource: OperatorRole, stack: lazy-home-iam-roles, profile: lazy-home-operator}
+  audit: {template: infra/iam-roles.yaml, resource: AuditRole, stack: lazy-home-iam-roles, profile: lazy-home-audit}
+  viewer: {unverified: 閲覧用ロールの権限は AWS 管理ポリシー（ViewOnlyAccess）にあり、中身をリポジトリから読めない}
+  root: {unchecked: ルートユーザーはすべての操作ができる}
+
+# どのコマンドに付けても、要る操作が増えないオプション（--region は対象の ARN に、--profile はロールの確認に使う）。
+global_options: [--region, --profile, --query, --output]
+
+# AWS の権限を使わないコマンド。中で AWS を操作するかもしれないもの（make audit、スクリプトなど）は書かない。
+local_commands:
+  - base64
+  - cat
+  - curl
+  - date
+  - echo
+  - gh variable set # GitHub の変数の登録。ワークフローは動かさない
+  - openssl
+  - printf
+  - read
+  - rm
+  - sed
+  - unset
+  - uuidgen
+
+# source の「認可リファレンス」は、AWS の Service Authorization Reference の API operations の表（2026-12-27 に確認）。
+commands:
+  - command: login
+    source: AWS CLI の aws login。ロールを引き受ける前に、IAM ユーザーで行う
+    no_permission: ロールの権限は使わない（ユーザーの SignInLocalDevelopmentAccess を使う）
+
+  - command: sts get-caller-identity
+    source: STS の API リファレンスの GetCallerIdentity
+    no_permission: 権限は要らない（拒否するポリシーがあっても実行できる）
+
+  # コマンドが呼ぶ操作は config.yaml の checks の operations と同じ（AWS CLI v2 のソースで確認済み）。リソースに要る操作は、テンプレートから足す。
+  - command: cloudformation deploy
+    source: AWS CLI v2 の awscli/customizations/cloudformation/deployer.py と、認可リファレンスの CreateChangeSet / ExecuteChangeSet
+    options: [--stack-name, --template-file, --capabilities]
+    template_option: --template-file
+    grants:
+      - actions:
+          - cloudformation:DescribeStacks
+          - cloudformation:CreateChangeSet
+          - cloudformation:DescribeChangeSet
+          - cloudformation:ExecuteChangeSet
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/{--stack-name}/*"]
+      # スタックではなくテンプレートを渡して呼ぶので、スタックの ARN には絞れないものとして扱う。
+      - {actions: [cloudformation:GetTemplateSummary], resources: ["*"]}
+    option_grants:
+      --tags: &stack_tags
+        - actions: [cloudformation:TagResource, cloudformation:UntagResource]
+          resources:
+            - "arn:{partition}:cloudformation:{region}:{account}:stack/{--stack-name}/*"
+            - "arn:{partition}:cloudformation:{region}:{account}:changeSet/*"
+
+  - command: cloudformation create-change-set
+    source: 認可リファレンスの CreateChangeSet（iam:PassRole は --role-arn を付けたときだけ）
+    options: [--stack-name, --change-set-name, --template-body, --capabilities]
+    grants:
+      - actions: [cloudformation:CreateChangeSet]
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/{--stack-name}/*"]
+    option_grants:
+      --tags: *stack_tags
+
+  - command: cloudformation describe-change-set
+    source: 認可リファレンスの DescribeChangeSet
+    options: [--stack-name, --change-set-name]
+    grants: &describe_change_set
+      - actions: [cloudformation:DescribeChangeSet]
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/{--stack-name}/*"]
+
+  - command: cloudformation wait change-set-create-complete
+    source: AWS CLI のリファレンス（DescribeChangeSet をくり返す）
+    options: [--stack-name, --change-set-name]
+    grants: *describe_change_set
+
+  - command: cloudformation delete-change-set
+    source: 認可リファレンスの DeleteChangeSet
+    options: [--stack-name, --change-set-name]
+    grants:
+      - actions: [cloudformation:DeleteChangeSet]
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/{--stack-name}/*"]
+
+  - command: cloudformation describe-stacks
+    source: 認可リファレンスの DescribeStacks（ListStacks が要るのは、スタックを指定しないときだけ）
+    options: [--stack-name]
+    grants: &describe_stacks
+      - actions: [cloudformation:DescribeStacks]
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/{--stack-name}/*"]
+
+  - command: cloudformation wait stack-delete-complete
+    source: AWS CLI のリファレンス（DescribeStacks をくり返す）
+    options: [--stack-name]
+    grants: *describe_stacks
+
+  - command: cloudformation describe-stack-resource
+    source: 認可リファレンスの DescribeStackResource
+    options: [--stack-name, --logical-resource-id]
+    grants:
+      - actions: [cloudformation:DescribeStackResource]
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/{--stack-name}/*"]
+
+  # 中のリソースを消す権限は調べない。手順書で消すのは、作成に失敗した空のスタックだけ（deploy-setup.md 6 節）。
+  - command: cloudformation delete-stack
+    source: 認可リファレンスの DeleteStack（iam:PassRole は --role-arn を付けたときだけ）
+    options: [--stack-name]
+    grants:
+      - actions: [cloudformation:DeleteStack]
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/{--stack-name}/*"]
+
+  # ロールバックで戻すリソースの権限は、同じスタックの cloudformation deploy で調べる。
+  - command: cloudformation continue-update-rollback
+    source: 認可リファレンスの ContinueUpdateRollback（iam:PassRole は --role-arn を付けたときだけ）
+    options: [--stack-name]
+    grants:
+      - actions: [cloudformation:ContinueUpdateRollback]
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/{--stack-name}/*"]
+
+  # 名前は / で始まるので、ARN の parameter の後にそのままつなぐ。--key-id を付けると KMS の権限が要るので、options に入れない。
+  - command: ssm put-parameter
+    source: 認可リファレンスの PutParameter（上書きは条件キー ssm:Overwrite で制御され、別の操作は載っていない）
+    options: [--name, --type, --value, --overwrite]
+    grants:
+      - actions: [ssm:PutParameter]
+        resources: ["arn:{partition}:ssm:{region}:{account}:parameter{--name}"]
+    option_grants:
+      --tags:
+        - actions: [ssm:AddTagsToResource]
+          resources: ["arn:{partition}:ssm:{region}:{account}:parameter{--name}"]
+
+  - command: ssm describe-parameters
+    source: 認可リファレンスの DescribeParameters（対象は絞れない）
+    options: [--parameter-filters]
+    grants:
+      - {actions: [ssm:DescribeParameters], resources: ["*"]}
+
+  - command: sns list-subscriptions-by-topic
+    source: 認可リファレンスの ListSubscriptionsByTopic
+    options: [--topic-arn]
+    grants:
+      - {actions: [sns:ListSubscriptionsByTopic], resources: ["{--topic-arn}"]}
+
+  - command: apigatewayv2 get-api
+    source: 認可リファレンス（API Gateway Management V2）の GetApi
+    options: [--api-id]
+    grants:
+      - {actions: [apigateway:GET], resources: ["arn:{partition}:apigateway:{region}::/apis/{--api-id}"]}
+
+  - command: apigatewayv2 update-api
+    source: 認可リファレンス（API Gateway Management V2）の UpdateApi（iam:PassRole は --credentials-arn を付けたときだけ）
+    options: [--api-id, --no-disable-execute-api-endpoint]
+    grants:
+      - {actions: [apigateway:PATCH], resources: ["arn:{partition}:apigateway:{region}::/apis/{--api-id}"]}
+
+  - command: lambda get-function-concurrency
+    source: 認可リファレンスの GetFunctionConcurrency
+    options: [--function-name]
+    grants:
+      - {actions: [lambda:GetFunctionConcurrency], resources: ["arn:{partition}:lambda:{region}:{account}:function:{--function-name}"]}
+
+  - command: lambda delete-function-concurrency
+    source: 認可リファレンスの DeleteFunctionConcurrency
+    options: [--function-name]
+    grants:
+      - {actions: [lambda:DeleteFunctionConcurrency], resources: ["arn:{partition}:lambda:{region}:{account}:function:{--function-name}"]}
+
+  - command: cloudwatch set-alarm-state
+    source: 認可リファレンスの SetAlarmState
+    options: [--alarm-name, --state-value, --state-reason]
+    grants:
+      - {actions: [cloudwatch:SetAlarmState], resources: ["arn:{partition}:cloudwatch:{region}:{account}:alarm:{--alarm-name}"]}

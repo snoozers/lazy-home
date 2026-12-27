@@ -5,7 +5,7 @@ DEV := $(COMPOSE) run --rm --build dev
 # make audit で引き受ける監査用ロールのプロファイル（docs/security-checks.md）。
 AUDIT_PROFILE ?= lazy-home-audit
 
-.PHONY: test lint cfn-lint permcheck permcheck-all permcheck-schemas fmt shell audit
+.PHONY: test lint cfn-lint permcheck permcheck-all permcheck-runbook permcheck-schemas fmt shell audit
 
 ## test: 全パッケージのテスト（レースディテクタとカバレッジ付き）
 test:
@@ -20,7 +20,7 @@ lint:
 cfn-lint:
 	$(COMPOSE) run --rm --build cfn-lint --regions ap-northeast-1 --ignore-checks W3002 -- template.yaml infra/*.yaml
 
-## permcheck: デプロイに使うロールの権限の過不足を調べて直す（pre-commit と CI も同じコマンドを呼ぶ。docs/permission-check.md）
+## permcheck: デプロイに使うロールの権限の過不足を調べて直し、手順書のコマンドの権限も調べる（pre-commit と CI も同じコマンドを呼ぶ。docs/permission-check.md）
 # go があれば直接、無ければ開発用コンテナで動く。master から関係するファイルが変わっていなければ何もしない。
 permcheck:
 	@tools/permcheck/run.sh $(PERMCHECK_ARGS)
@@ -28,6 +28,10 @@ permcheck:
 ## permcheck-all: 変わっていなくても過不足を調べて直す
 permcheck-all:
 	@tools/permcheck/run.sh --all
+
+## permcheck-runbook: 手順の下書きのコマンドが、実行するロールの権限で足りるかを調べる（FILE=下書きの Markdown）
+permcheck-runbook:
+	@tools/permcheck/run.sh --draft "$(FILE)"
 
 ## permcheck-schemas: 使っている種類のリソーススキーマを AWS の公開サイトから取り直す
 permcheck-schemas:
