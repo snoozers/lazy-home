@@ -216,12 +216,6 @@ Resources:
                   - s3:GetObject
                   - s3:PutObject
                 Resource: !Sub ${ArtifactBucket.Arn}/*
-              # SAM から移すときだけ要る。移行後の最初のデプロイが途中で失敗すると、CloudFormation は SAM のバケットにある前の zip を
-              # このロールの権限で読んで元に戻す。読めないとロールバックも失敗する。SAM の管理スタックを片付けるときに、この文を消す。
-              - Sid: SamArtifactObjectsForRollback
-                Effect: Allow
-                Action: s3:GetObject
-                Resource: !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-samclisourcebucket-*/*
               - Sid: WakeFunction
                 Effect: Allow
                 Action: lambda:*
