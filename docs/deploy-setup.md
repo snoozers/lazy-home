@@ -360,7 +360,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X POST "<WakeUrl>"
 
 攻撃が続いているうちに戻すと、また止まる。
 
-戻さずにいると、週 1 回の監査（`docs/security-checks.md`）が「起床 API の既定のエンドポイントが無効」を報告して Issue が立つ。戻したら、その Issue を閉じる。
+戻さずにいると、週 1 回の監査（`docs/security-checks.md`）が「起床 API の既定のエンドポイントが無効」を報告して、毎週の定期セキュリティチェックが失敗し続ける（通知メールが届く）。
 
 ### 8.4 合言葉を入れ替える
 
