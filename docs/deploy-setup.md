@@ -29,6 +29,7 @@
 
 ロールのスタック `lazy-home-iam-roles` は、作業用ロール・閲覧用ロール自身と、`lazy-home` ユーザーに付く権限を含む。作業用ロールに自分の権限を広げさせないため、このスタックだけはルートユーザーでデプロイする（AWS コンソールの CloudShell で、`infra/iam-roles.yaml` をアップロードして実行する）。
 
+<!-- permcheck: role=root -->
 ```bash
 aws cloudformation deploy \
   --region ap-northeast-1 \
@@ -70,6 +71,7 @@ region = ap-northeast-1
 
 ### 0.3 作業を始めるとき
 
+<!-- permcheck: role=operator -->
 ```bash
 aws login                                   # ブラウザで lazy-home としてサインインする（MFA を通す）
 export AWS_PROFILE=lazy-home-operator
@@ -88,6 +90,7 @@ aws sts get-caller-identity                 # Arn が assumed-role/lazy-home-ope
 
 GitHub の OIDC プロバイダは、同じ URL（`token.actions.githubusercontent.com`）のものをアカウントに 1 つしか作れない。ほかのスタックや手作業で作ったものがアカウントにあると、このデプロイは失敗する。
 
+<!-- permcheck: role=operator -->
 ```bash
 aws cloudformation deploy \
   --region ap-northeast-1 \
@@ -104,6 +107,7 @@ aws cloudformation deploy \
 1. ルートで、足りない権限を足した `infra/iam-roles.yaml` を 0.1 節のコマンドで流す
 2. 作業用ロールでロールバックを続け、`UPDATE_ROLLBACK_COMPLETE` になるまで待つ
 
+   <!-- permcheck: role=operator -->
    ```bash
    aws cloudformation continue-update-rollback --region ap-northeast-1 --stack-name lazy-home-bootstrap
    aws cloudformation describe-stacks --region ap-northeast-1 --stack-name lazy-home-bootstrap --query "Stacks[0].StackStatus" --output text
@@ -139,6 +143,7 @@ aws cloudformation deploy \
 
 スタックの出力からロール ARN を取り出す。
 
+<!-- permcheck: role=operator -->
 ```bash
 aws cloudformation describe-stacks \
   --region ap-northeast-1 \
@@ -174,6 +179,7 @@ gh variable set AWS_DEPLOY_ROLE_ARN \
 
 値をシェルの履歴に残さないよう、入力を伏せて読み込んでから登録する。パラメータごとに名前を変えて繰り返す。
 
+<!-- permcheck: role=operator -->
 ```bash
 printf 'value: '; read -rs V; echo
 aws ssm put-parameter --region ap-northeast-1 --type SecureString \
@@ -183,6 +189,7 @@ unset V
 
 値を変えるときは `--overwrite` を付ける。登録できたかどうかは、値を出さずに名前だけで確かめる。
 
+<!-- permcheck: role=operator -->
 ```bash
 aws ssm describe-parameters --region ap-northeast-1 \
   --parameter-filters "Key=Name,Option=BeginsWith,Values=/lazy-home/" \
@@ -195,6 +202,7 @@ aws ssm describe-parameters --region ap-northeast-1 \
 
 アドレスもリポジトリと CI には置かない。SecureString は `AWS::SNS::Subscription` から読めないので String にする。値を読めるのは作業用ロールとデプロイ用ロール（このパラメータだけ）で、閲覧用・監査用ロールには読ませない。
 
+<!-- permcheck: role=operator -->
 ```bash
 printf 'email: '; read -r EMAIL
 aws ssm put-parameter --region ap-northeast-1 --type String --name /lazy-home/alert/email --value "$EMAIL"
@@ -229,10 +237,12 @@ unset SB_TOKEN SB_SECRET sign
 
 初回の作成が途中で失敗すると、スタック `lazy-home` は `ROLLBACK_COMPLETE`（中身は空）になり、そのままでは更新できない。原因（権限が足りないなら 2 節のテンプレート）を直してから、空のスタックを削除して再実行する。
 
+<!-- permcheck: role=operator -->
 ```bash
 aws cloudformation delete-stack --region ap-northeast-1 --stack-name lazy-home
 ```
 
+<!-- permcheck: role=operator -->
 ```bash
 aws cloudformation wait stack-delete-complete --region ap-northeast-1 --stack-name lazy-home
 ```
@@ -243,6 +253,7 @@ aws cloudformation wait stack-delete-complete --region ap-northeast-1 --stack-na
 
 確定できたかを、アドレスを出さずに確かめる。
 
+<!-- permcheck: role=operator TOPIC_ARN=arn:{partition}:sns:{region}:{account}:lazy-home-alerts -->
 ```bash
 TOPIC_ARN=$(aws cloudformation describe-stacks --region ap-northeast-1 --stack-name lazy-home \
   --query "Stacks[0].Outputs[?OutputKey=='AlertTopicArn'].OutputValue" --output text)
@@ -270,6 +281,7 @@ aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name 
 
 1. 自動停止中でないことを確かめる。止まっている間に反映すると、止めた状態（CloudFormation の外での変更）とテンプレートがずれる。止まっていたら、先に 8.3 で戻す。
 
+   <!-- permcheck: role=operator -->
    ```bash
    API_ID=$(aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name lazy-home \
      --logical-resource-id WakeHttpApi --query "StackResourceDetail.PhysicalResourceId" --output text)
@@ -282,6 +294,7 @@ aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name 
 
 2. 変更セットを作る。Lambda のコードはまだ S3 に無いので、`Code` だけ仮の場所に置き換える（変更セットを作るだけなら、その場所に zip は要らない）。
 
+   <!-- permcheck: role=operator -->
    ```bash
    sed -E 's|^( +)Code: build/.*$|\1Code: {S3Bucket: change-set-review-only, S3Key: not-used}|' template.yaml > /tmp/lazy-home-review.yaml
    aws cloudformation create-change-set --region ap-northeast-1 --stack-name lazy-home \
@@ -294,6 +307,7 @@ aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name 
 
 3. 中身を見る。
 
+   <!-- permcheck: role=operator -->
    ```bash
    aws cloudformation describe-change-set --region ap-northeast-1 --stack-name lazy-home --change-set-name review \
      --query "Changes[].ResourceChange.[Action,LogicalResourceId,ResourceType,Replacement]" --output table
@@ -307,6 +321,7 @@ aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name 
 
    4 列目が `Conditional` の行は、作り直しになるかが、参照しているほかのリソース次第で決まるもの。次のコマンドで、その行の原因が関数などの ARN や ID の参照だけ（`Evaluation` が `Dynamic` で、`CausingEntity` が作り直しにならないリソースを指す）なら、値は変わらず、作り直しにならない。
 
+   <!-- permcheck: role=operator -->
    ```bash
    aws cloudformation describe-change-set --region ap-northeast-1 --stack-name lazy-home --change-set-name review \
      --query "Changes[?ResourceChange.Replacement=='Conditional'].ResourceChange.{Id:LogicalResourceId,Details:Details[].[Target.Name,Evaluation,CausingEntity]}" --output json
@@ -314,6 +329,7 @@ aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name 
 
 4. 変更セットと一時ファイルを消す。
 
+   <!-- permcheck: role=operator -->
    ```bash
    aws cloudformation delete-change-set --region ap-northeast-1 --stack-name lazy-home --change-set-name review
    rm /tmp/lazy-home-review.yaml
@@ -341,6 +357,7 @@ LINE に「起床 API を止めました」と届いたら、まず CloudWatch �
 
 止めた状態は CloudFormation の外での変更なので、デプロイしても元に戻らない。作業用ロールで次の 2 つを行う（1 行目の API の ID は、アプリのスタックの読み取り権限 `AppStackRead` で引く）。
 
+<!-- permcheck: role=operator -->
 ```bash
 API_ID=$(aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name lazy-home \
   --logical-resource-id WakeHttpApi --query "StackResourceDetail.PhysicalResourceId" --output text)
@@ -372,6 +389,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X POST "<WakeUrl>"
 
 アラームの状態を手で「超えた」にすると、実際にリクエストを流さずに通知と停止を確かめられる。停止のアラーム（`lazy-home-api-requests-stop`）で試すと本当に止まるので、終わったら 8.3 で戻す。
 
+<!-- permcheck: role=operator -->
 ```bash
 aws cloudwatch set-alarm-state --region ap-northeast-1 --alarm-name lazy-home-api-requests-warning \
   --state-value ALARM --state-reason "動作確認"

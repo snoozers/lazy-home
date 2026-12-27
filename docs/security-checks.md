@@ -78,6 +78,7 @@ cfn-lint 専用のコンテナ（`tools/cfn-lint`）は、ベースが認証の�
 
 1. ルートユーザーで、`deploy-setup.md` の 0.1 節の手順（CloudShell）でロールのスタックを更新する。コマンドは 0.1 節と同じで、費用の集計用のタグ `--tags project=lazy-home` も付ける（`docs/requirements.md` 6.4）。
 
+   <!-- permcheck: role=root -->
    ```bash
    aws cloudformation deploy \
      --region ap-northeast-1 \

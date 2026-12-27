@@ -19,6 +19,9 @@ const (
 	KindShortage FindingKind = "不足"
 	KindSurplus  FindingKind = "過剰"
 	KindConfig   FindingKind = "設定"
+	// 手順書の検証だけで出る種類。
+	KindUnverified   FindingKind = "未検証" // 足りているかを確かめられない
+	KindPrerequisite FindingKind = "前提"  // ロールの変更を先に反映すれば足りる
 )
 
 // Finding は指摘 1 つ。
@@ -85,32 +88,20 @@ func IsTemplate(name string) bool {
 }
 
 func evaluateCheck(cfg *config, ch check, cur, base Files, used map[string]bool) ([]Finding, error) {
-	current, err := parseTemplate(ch.Template, ch.Stack, cur[ch.Template], cfg)
+	req, err := templateRequirements(cfg, ch, cur, base)
 	if err != nil {
 		return nil, err
 	}
-	before, err := parseTemplate(ch.Template, ch.Stack, base[ch.Template], cfg)
-	if err != nil {
-		return nil, fmt.Errorf("master 側の %w", err)
-	}
-	for _, r := range slices.Concat(current.resources, before.resources) {
+	for _, r := range slices.Concat(req.current.resources, req.before.resources) {
 		used[r.typ] = true
 	}
-	roleTemplate, err := parseTemplate(ch.Role.Template, ch.Role.Stack, cur[ch.Role.Template], cfg)
+	stmts, err := loadRole(cfg, ch.Role, cur)
 	if err != nil {
 		return nil, err
 	}
-	stmts, err := roleStatements(roleTemplate, ch.Role.Resource)
-	if err != nil {
-		return nil, err
-	}
-	q := &requirer{files: cur, current: current, base: before}
-	reqs, err := q.collect()
-	if err != nil {
-		return nil, err
-	}
+	reqs := req.reqs
 	for _, op := range ch.Operations {
-		arns, err := current.expandAll(op.Resources, resource{})
+		arns, err := req.current.expandAll(op.Resources, resource{})
 		if err != nil {
 			return nil, err
 		}
@@ -120,6 +111,39 @@ func evaluateCheck(cfg *config, ch check, cur, base Files, used map[string]bool)
 	}
 	r := reporter{cfg: cfg, check: ch, stmts: stmts, reqs: reqs}
 	return r.findings(), nil
+}
+
+// loadRole は、ロールのポリシーの文を読む。
+func loadRole(cfg *config, ref roleRef, files Files) ([]Statement, error) {
+	t, err := parseTemplate(ref.Template, ref.Stack, files[ref.Template], cfg)
+	if err != nil {
+		return nil, err
+	}
+	return roleStatements(t, ref.Resource)
+}
+
+// templateNeeds は、テンプレートをデプロイするのに要る操作と、そのもとになったテンプレート。
+type templateNeeds struct {
+	current, before *template
+	reqs            []Requirement
+}
+
+// templateRequirements は、ch のテンプレートのリソースに要る操作を集める（ch.Operations は含まない）。
+func templateRequirements(cfg *config, ch check, cur, base Files) (templateNeeds, error) {
+	current, err := parseTemplate(ch.Template, ch.Stack, cur[ch.Template], cfg)
+	if err != nil {
+		return templateNeeds{}, err
+	}
+	before, err := parseTemplate(ch.Template, ch.Stack, base[ch.Template], cfg)
+	if err != nil {
+		return templateNeeds{}, fmt.Errorf("master 側の %w", err)
+	}
+	q := &requirer{files: cur, current: current, base: before}
+	reqs, err := q.collect()
+	if err != nil {
+		return templateNeeds{}, err
+	}
+	return templateNeeds{current: current, before: before, reqs: reqs}, nil
 }
 
 // operationRequirements は、対象ごとに 1 つずつ要る操作を作る（手で書いた対象は、すべてに許可が要る）。

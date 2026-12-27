@@ -18,6 +18,7 @@
 - Go は手元に入れず、開発用コンテナで動かす: `make test` / `make lint` / `make fmt` / `make shell`。
 - `template.yaml` と `infra/*.yaml` を変えたら `make cfn-lint`（専用のコンテナ `tools/cfn-lint`。docker の無いクラウドのセッションでは走らせず、CI で確かめる）。
 - `template.yaml` と `infra/*.yaml` を変えたら `make permcheck`（docker の無いクラウドのセッションでも `go` で動く）。pre-commit と CI も同じコマンドを動かす。`git commit --no-verify` で飛ばさない。
+- 手順書（`docs/deploy-setup.md` など）を変えたときも `make permcheck` を動かす。ユーザーに AWS の手作業（`aws` コマンド、コンソールの操作）を頼む・案内するときは、チャットだけの短いものでも、先に `runbook` skill を使い、`make permcheck-runbook FILE=下書き` で実行するロールの権限を確かめてから出す（`docs/permission-check.md` 8 節）。
 
 ## 応答言語
 - ユーザーへの回答は日本語で行う。
