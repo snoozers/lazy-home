@@ -1,0 +1,35 @@
+{
+  "typeName": "AWS::ApiGatewayV2::Stage",
+  "properties": [
+    "AccessLogSettings",
+    "ApiId",
+    "AutoDeploy",
+    "ClientCertificateId",
+    "DefaultRouteSettings",
+    "DeploymentId",
+    "Description",
+    "RouteSettings",
+    "StageName",
+    "StageVariables",
+    "Tags"
+  ],
+  "handlers": {
+    "create": [
+      "apigateway:POST",
+      "apigateway:TagResource"
+    ],
+    "delete": [
+      "apigateway:DELETE"
+    ],
+    "read": [
+      "apigateway:GET"
+    ],
+    "update": [
+      "apigateway:DELETE",
+      "apigateway:PATCH",
+      "apigateway:POST",
+      "apigateway:TagResource",
+      "apigateway:UntagResource"
+    ]
+  }
+}

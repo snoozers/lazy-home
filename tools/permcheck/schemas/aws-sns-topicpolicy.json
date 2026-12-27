@@ -1,0 +1,19 @@
+{
+  "typeName": "AWS::SNS::TopicPolicy",
+  "properties": [
+    "Id",
+    "PolicyDocument",
+    "Topics"
+  ],
+  "handlers": {
+    "create": [
+      "sns:SetTopicAttributes"
+    ],
+    "delete": [
+      "sns:SetTopicAttributes"
+    ],
+    "update": [
+      "sns:SetTopicAttributes"
+    ]
+  }
+}

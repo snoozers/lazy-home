@@ -1,0 +1,26 @@
+{
+  "typeName": "AWS::Lambda::Permission",
+  "properties": [
+    "Action",
+    "EventSourceToken",
+    "FunctionName",
+    "FunctionUrlAuthType",
+    "Id",
+    "InvokedViaFunctionUrl",
+    "Principal",
+    "PrincipalOrgID",
+    "SourceAccount",
+    "SourceArn"
+  ],
+  "handlers": {
+    "create": [
+      "lambda:AddPermission"
+    ],
+    "delete": [
+      "lambda:RemovePermission"
+    ],
+    "read": [
+      "lambda:GetPolicy"
+    ]
+  }
+}

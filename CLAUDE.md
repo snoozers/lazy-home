@@ -12,11 +12,12 @@
 - `cmd/<name>`: コマンドごとの main。ロジックは `handler.go` に置き、`main.go` は配線だけにする。
 - `internal/`: 設定の読み込み（SSM）、SwitchBot・LINE のクライアント。
 - `template.yaml`: アプリのリソース。`infra/*.yaml`: デプロイ用・作業用の IAM ロールと、Lambda の zip の置き場の S3 バケット（手動デプロイ）。
-- 新しい種類の AWS リソースを足すときは、`infra/` のロールにその作成・タグ付けの権限と、`cmd/audit` の確認も合わせて見直す（`docs/requirements.md` 6.4.3、`docs/security-checks.md`）。
+- 新しい種類の AWS リソースを足すときは、`infra/` のロールにその作成・タグ付けの権限と、`cmd/audit` の確認も合わせて見直す（`docs/requirements.md` 6.4.3、`docs/security-checks.md`）。ロールの過不足は `make permcheck` で調べて直す（`docs/permission-check.md`）。
 
 ## 開発コマンド
 - Go は手元に入れず、開発用コンテナで動かす: `make test` / `make lint` / `make fmt` / `make shell`。
 - `template.yaml` と `infra/*.yaml` を変えたら `make cfn-lint`（専用のコンテナ `tools/cfn-lint`。docker の無いクラウドのセッションでは走らせず、CI で確かめる）。
+- `template.yaml` と `infra/*.yaml` を変えたら `make permcheck`（docker の無いクラウドのセッションでも `go` で動く）。pre-commit と CI も同じコマンドを動かす。`git commit --no-verify` で飛ばさない。
 
 ## 応答言語
 - ユーザーへの回答は日本語で行う。

@@ -1,0 +1,38 @@
+{
+  "typeName": "AWS::IAM::OIDCProvider",
+  "properties": [
+    "Arn",
+    "ClientIdList",
+    "ContextProvider",
+    "IdentityCenterInstanceArn",
+    "IdentityStoreArn",
+    "Tags",
+    "ThumbprintList",
+    "Url"
+  ],
+  "handlers": {
+    "create": [
+      "iam:CreateOpenIDConnectProvider",
+      "iam:GetOpenIDConnectProvider",
+      "iam:TagOpenIDConnectProvider",
+      "sso:ListInstances"
+    ],
+    "delete": [
+      "iam:DeleteOpenIDConnectProvider"
+    ],
+    "read": [
+      "iam:GetOpenIDConnectProvider"
+    ],
+    "update": [
+      "iam:AddClientIDToOpenIDConnectProvider",
+      "iam:GetOpenIDConnectProvider",
+      "iam:ListOpenIDConnectProviderTags",
+      "iam:RemoveClientIDFromOpenIDConnectProvider",
+      "iam:TagOpenIDConnectProvider",
+      "iam:UntagOpenIDConnectProvider",
+      "iam:UpdateOpenIDConnectProvider",
+      "iam:UpdateOpenIDConnectProviderThumbprint",
+      "sso:ListInstances"
+    ]
+  }
+}

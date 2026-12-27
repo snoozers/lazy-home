@@ -1,0 +1,55 @@
+{
+  "typeName": "AWS::IAM::ManagedPolicy",
+  "properties": [
+    "AttachmentCount",
+    "CreateDate",
+    "DefaultVersionId",
+    "Description",
+    "Groups",
+    "IsAttachable",
+    "ManagedPolicyName",
+    "Path",
+    "PermissionsBoundaryUsageCount",
+    "PolicyArn",
+    "PolicyDocument",
+    "PolicyId",
+    "Roles",
+    "UpdateDate",
+    "Users"
+  ],
+  "handlers": {
+    "create": [
+      "iam:AttachGroupPolicy",
+      "iam:AttachRolePolicy",
+      "iam:AttachUserPolicy",
+      "iam:CreatePolicy"
+    ],
+    "delete": [
+      "iam:DeletePolicy",
+      "iam:DeletePolicyVersion",
+      "iam:DetachGroupPolicy",
+      "iam:DetachRolePolicy",
+      "iam:DetachUserPolicy",
+      "iam:GetPolicy",
+      "iam:ListEntitiesForPolicy",
+      "iam:ListPolicyVersions"
+    ],
+    "read": [
+      "iam:GetPolicy",
+      "iam:GetPolicyVersion",
+      "iam:ListEntitiesForPolicy"
+    ],
+    "update": [
+      "iam:AttachGroupPolicy",
+      "iam:AttachRolePolicy",
+      "iam:AttachUserPolicy",
+      "iam:CreatePolicyVersion",
+      "iam:DeletePolicyVersion",
+      "iam:DetachGroupPolicy",
+      "iam:DetachRolePolicy",
+      "iam:DetachUserPolicy",
+      "iam:GetPolicy",
+      "iam:ListPolicyVersions"
+    ]
+  }
+}
