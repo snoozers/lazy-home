@@ -2,7 +2,8 @@
 # - PR と master への push: 依存の脆弱性（govulncheck）、ワークフロー（zizmor）、IaC（checkov）を検査する。
 #   ルールセットの必須チェックにはしていない（修正版のない脆弱性で関係のない PR まで止めないため）。
 # - 週 1 回の定期実行と手動実行: 上に加えて AWS の設定（cmd/audit）と、定期実行が止まりそうかを確かめ、
-#   失敗したチェックごとに security ラベルの Issue を立てる（同じ Issue が開いていればコメントを足す）。
+#   失敗したチェックをジョブの要約に書く。リポジトリの Issues が有効なら、失敗したチェックごとに security ラベルの
+#   Issue も立てる（同じ Issue が開いていればコメントを足す）。今は Issues が無効なので、失敗は GitHub の通知メールで知る。
 name: security
 
 on:
@@ -72,7 +73,7 @@ jobs:
           -d /src --config-file /src/.checkov.yaml
 
   # 公開リポジトリでは、60 日コミットがないと定期実行が自動で止まる。止まってからでは知らせられないので、
-  # 最後のコミットから 45 日たったら失敗にして、止まる前に Issue で知らせる。
+  # 最後のコミットから 45 日たったら失敗にして、止まる前に知らせる。
   activity:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -124,7 +125,10 @@ jobs:
           mask-aws-account-id: true
       - run: go run ./cmd/audit
 
-  # 定期実行・手動実行で失敗したチェックごとに Issue を立てる。PR では動かさない（PR の画面で失敗が見えるため）。
+  # 定期実行・手動実行で失敗したチェックを知らせる。PR では動かさない（PR の画面で失敗が見えるため）。
+  # 失敗したチェックの名前だけをジョブの要約に書き、Issues が有効なら Issue も立てる。Issues が無効のとき
+  # （今の lazy-home）は Issue を立てずに成功で終わる。ほかのジョブが失敗しているのでワークフローは失敗のままで、
+  # GitHub の通知メールが届く（docs/security-checks.md 2 節）。
   report:
     needs: [govulncheck, workflows, iac, activity, aws-audit]
     if: >-
@@ -135,12 +139,12 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write # security ラベルの Issue を立てる・コメントするため
+      issues: write # Issues が有効なとき、security ラベルの Issue を立てる・コメントするため
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Open or update issues
+      - name: Summarize failures and open or update issues
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -148,6 +152,12 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           failed=$(jq -r 'to_entries[] | select(.value.result == "failure") | .key' <<<"$NEEDS")
+          has_issues=$(gh api "repos/${GH_REPO}" --jq .has_issues)
+          # 公開リポジトリなので、要約にはどのチェックが失敗したかだけを書く（中身はログで見る）。
+          {
+            echo "## 定期セキュリティチェックで失敗したチェック"
+            echo
+          } >>"$GITHUB_STEP_SUMMARY"
           for job in $failed; do
             case "$job" in
               govulncheck) title="依存ライブラリか Go 本体に既知の脆弱性がある（govulncheck）"; section="領域 A" ;;
@@ -157,6 +167,10 @@ jobs:
               aws-audit)   title="AWS の設定チェックで問題が見つかった"; section="領域 G・H" ;;
               *)           title="定期セキュリティチェックの ${job} が失敗した"; section="通知の流れ" ;;
             esac
+            echo "- \`${job}\`: ${title}（docs/security-checks.md の「${section}」）" >>"$GITHUB_STEP_SUMMARY"
+            if [[ "$has_issues" != "true" ]]; then
+              continue
+            fi
             body=$(mktemp)
             {
               echo "定期セキュリティチェックのジョブ \`${job}\` が失敗しました。"
@@ -166,3 +180,10 @@ jobs:
             } >"$body"
             .github/scripts/report-security-issue.sh "セキュリティチェック: ${title}" "$body"
           done
+          if [[ "$has_issues" != "true" ]]; then
+            echo "このリポジトリは Issues が無効なので、Issue は立てませんでした。"
+            {
+              echo
+              echo "Issues が無効なので Issue は立てていません。失敗は GitHub の通知メールで知らせます。"
+            } >>"$GITHUB_STEP_SUMMARY"
+          fi
