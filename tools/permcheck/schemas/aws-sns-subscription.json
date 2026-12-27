@@ -1,0 +1,36 @@
+{
+  "typeName": "AWS::SNS::Subscription",
+  "properties": [
+    "Arn",
+    "DeliveryPolicy",
+    "Endpoint",
+    "FilterPolicy",
+    "FilterPolicyScope",
+    "Protocol",
+    "RawMessageDelivery",
+    "RedrivePolicy",
+    "Region",
+    "ReplayPolicy",
+    "SubscriptionRoleArn",
+    "TopicArn"
+  ],
+  "handlers": {
+    "create": [
+      "iam:GetRole",
+      "iam:PassRole",
+      "sns:Subscribe"
+    ],
+    "delete": [
+      "sns:GetSubscriptionAttributes",
+      "sns:Unsubscribe"
+    ],
+    "read": [
+      "sns:GetSubscriptionAttributes"
+    ],
+    "update": [
+      "iam:GetRole",
+      "iam:PassRole",
+      "sns:SetSubscriptionAttributes"
+    ]
+  }
+}

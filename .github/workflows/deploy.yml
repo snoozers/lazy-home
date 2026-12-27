@@ -11,7 +11,10 @@ on:
       - "cmd/**"
       # 監査プログラム（security.yml から動かす）は Lambda に含まれないので、変わってもデプロイしない。
       - "!cmd/audit/**"
+      # ロールの権限の検証ツール（ci.yml から動かす）も同じ。
+      - "!cmd/permcheck/**"
       - "internal/**"
+      - "!internal/permcheck/**"
       - "go.mod"
       - "go.sum"
       - "template.yaml"

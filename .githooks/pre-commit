@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# ロールの権限の過不足を、コミットの前に調べて直す（docs/permission-check.md）。
+# 関係するファイルがコミットに含まれないときは、何もせずすぐ終わる。
+# 有効にする設定（core.hooksPath）は、Claude のセッションの開始時に .claude/settings.json のフックが入れる。
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+exec make --no-print-directory permcheck PERMCHECK_ARGS=--staged

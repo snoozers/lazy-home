@@ -1,0 +1,69 @@
+{
+  "typeName": "AWS::Logs::LogGroup",
+  "properties": [
+    "Arn",
+    "BearerTokenAuthenticationEnabled",
+    "DataProtectionPolicy",
+    "DeletionProtectionEnabled",
+    "FieldIndexPolicies",
+    "KmsKeyId",
+    "LogGroupArn",
+    "LogGroupClass",
+    "LogGroupName",
+    "ResourcePolicyDocument",
+    "RetentionInDays",
+    "Tags"
+  ],
+  "handlers": {
+    "create": [
+      "firehose:TagDeliveryStream",
+      "logs:CreateLogDelivery",
+      "logs:CreateLogGroup",
+      "logs:DescribeIndexPolicies",
+      "logs:DescribeLogGroups",
+      "logs:DescribeResourcePolicies",
+      "logs:GetDataProtectionPolicy",
+      "logs:PutBearerTokenAuthentication",
+      "logs:PutDataProtectionPolicy",
+      "logs:PutIndexPolicy",
+      "logs:PutResourcePolicy",
+      "logs:PutRetentionPolicy",
+      "logs:TagResource",
+      "s3:REST.PUT.OBJECT"
+    ],
+    "delete": [
+      "logs:DeleteDataProtectionPolicy",
+      "logs:DeleteLogGroup",
+      "logs:DescribeLogGroups"
+    ],
+    "read": [
+      "logs:DescribeIndexPolicies",
+      "logs:DescribeLogGroups",
+      "logs:DescribeResourcePolicies",
+      "logs:GetDataProtectionPolicy",
+      "logs:ListTagsForResource"
+    ],
+    "update": [
+      "firehose:TagDeliveryStream",
+      "logs:AssociateKmsKey",
+      "logs:CreateLogDelivery",
+      "logs:DeleteIndexPolicy",
+      "logs:DeleteResourcePolicy",
+      "logs:DeleteRetentionPolicy",
+      "logs:DescribeLogGroups",
+      "logs:DescribeResourcePolicies",
+      "logs:DisassociateKmsKey",
+      "logs:GetDataProtectionPolicy",
+      "logs:ListTagsForResource",
+      "logs:PutBearerTokenAuthentication",
+      "logs:PutDataProtectionPolicy",
+      "logs:PutIndexPolicy",
+      "logs:PutLogGroupDeletionProtection",
+      "logs:PutResourcePolicy",
+      "logs:PutRetentionPolicy",
+      "logs:TagResource",
+      "logs:UntagResource",
+      "s3:REST.PUT.OBJECT"
+    ]
+  }
+}

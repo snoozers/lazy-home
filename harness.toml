@@ -15,6 +15,11 @@ description = "スマートホーム自動化（SwitchBot / SESAME / LINE）。G
 [safety.permissions]
 deny = [
   "Bash(sudo:*)",
+  "Bash(git commit --no-verify:*)",
+  "Bash(git commit * --no-verify*)",
+  "Bash(git commit -n:*)",
+  "Bash(git commit * -n)",
+  "Bash(git commit * -n *)",
 ]
 ask = [
   "Bash(rm -r:*)",
