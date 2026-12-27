@@ -176,20 +176,12 @@ Resources:
               - Sid: CloudFormationStacks
                 Effect: Allow
                 Action:
-                  - cloudformation:CreateStack
-                  - cloudformation:UpdateStack
                   - cloudformation:DescribeStacks
                   - cloudformation:DescribeStackEvents
-                  - cloudformation:DescribeStackResource
-                  - cloudformation:DescribeStackResources
-                  - cloudformation:ListStackResources
-                  - cloudformation:GetTemplate
                   - cloudformation:GetTemplateSummary
                   - cloudformation:CreateChangeSet
                   - cloudformation:DescribeChangeSet
                   - cloudformation:ExecuteChangeSet
-                  - cloudformation:DeleteChangeSet
-                  - cloudformation:ListChangeSets
                 Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
               # deploy.yml の aws cloudformation deploy は、費用の集計用タグ（project=lazy-home）をスタックに付ける。
               # タグ付きの変更セットを作ると cloudformation:TagResource / UntagResource も確かめられる（サービス認可リファレンスの CreateChangeSet）。
@@ -202,12 +194,6 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
                   - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:changeSet/*
-              - Sid: CloudFormationRead
-                Effect: Allow
-                Action:
-                  - cloudformation:ValidateTemplate
-                  - cloudformation:GetTemplateSummary
-                Resource: "*"
               # aws cloudformation package は、同じ中身の zip が無いかを確かめて（HeadObject = s3:GetObject）から置く。
               # Lambda のコードは CloudFormation がこのロールの権限で読む（s3:GetObject）。バケットの設定は変えさせない。
               - Sid: ArtifactObjects
@@ -218,7 +204,24 @@ Resources:
                 Resource: !Sub ${ArtifactBucket.Arn}/*
               - Sid: WakeFunction
                 Effect: Allow
-                Action: lambda:*
+                Action:
+                  - lambda:AddPermission
+                  - lambda:AssociateRuntimeAlias
+                  - lambda:CreateFunction
+                  - lambda:DeleteFunction
+                  - lambda:DeleteFunctionConcurrency
+                  - lambda:GetFunction
+                  - lambda:GetFunctionCodeSigningConfig
+                  - lambda:GetFunctionRecursionConfig
+                  - lambda:GetFunctionScalingConfig
+                  - lambda:GetPolicy
+                  - lambda:GetRuntimeManagementConfig
+                  - lambda:PutFunctionConcurrency
+                  - lambda:RemovePermission
+                  - lambda:TagResource
+                  - lambda:UntagResource
+                  - lambda:UpdateFunctionCode
+                  - lambda:UpdateFunctionConfiguration
                 Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AppFunctionName}
               # 関数を API Gateway（合言葉と呼び出し制限）を通さずに動かせる操作は禁止する。
               # 直接の実行、関数 URL、API Gateway 以外への実行許可の追加が対象。デプロイでは使わない。
@@ -325,7 +328,24 @@ Resources:
               # 停止用 Lambda。SNS 以外からは動かせないようにする（関数 URL や直接の実行で、誰でも起床 API を止められないように）。
               - Sid: GuardFunction
                 Effect: Allow
-                Action: lambda:*
+                Action:
+                  - lambda:AddPermission
+                  - lambda:AssociateRuntimeAlias
+                  - lambda:CreateFunction
+                  - lambda:DeleteFunction
+                  - lambda:DeleteFunctionConcurrency
+                  - lambda:GetFunction
+                  - lambda:GetFunctionCodeSigningConfig
+                  - lambda:GetFunctionRecursionConfig
+                  - lambda:GetFunctionScalingConfig
+                  - lambda:GetPolicy
+                  - lambda:GetRuntimeManagementConfig
+                  - lambda:PutFunctionConcurrency
+                  - lambda:RemovePermission
+                  - lambda:TagResource
+                  - lambda:UntagResource
+                  - lambda:UpdateFunctionCode
+                  - lambda:UpdateFunctionConfiguration
                 Resource: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${GuardFunctionName}
               - Sid: DenyGuardFunctionBypass
                 Effect: Deny

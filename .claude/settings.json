@@ -5,6 +5,11 @@
   "permissions": {
     "deny": [
       "Bash(sudo:*)",
+      "Bash(git commit --no-verify:*)",
+      "Bash(git commit * --no-verify*)",
+      "Bash(git commit -n:*)",
+      "Bash(git commit * -n)",
+      "Bash(git commit * -n *)",
       "Read(./env.json)",
       "Read(./.env)",
       "Read(./samconfig.toml)"
@@ -16,6 +21,18 @@
       "Bash(aws cloudformation deploy:*)",
       "Bash(aws cloudformation execute-change-set:*)",
       "Bash(aws s3 rm:*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "git -C \"$CLAUDE_PROJECT_DIR\" config core.hooksPath .githooks"
+          }
+        ]
+      }
     ]
   }
 }

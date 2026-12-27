@@ -16,6 +16,7 @@
 | F. IaC の設定ミス | checkov（`security.yml`。`template.yaml` と `infra/*.yaml`）と cfn-lint（`make cfn-lint`。`ci.yml` も同じコマンド） | 同上 | なし | 人が直した PR をマージする | `template.yaml` は `deploy.yml`、`infra/*.yaml` は手動デプロイ（`deploy-setup.md`） |
 | G. AWS アカウントの設定 | `cmd/audit`（週 1 回。監査用ロールで読み取りだけ）。ルートの MFA とアクセスキー、IAM ユーザーのアクセスキー、CloudTrail、IAM Access Analyzer、スタックのドリフト | GitHub の通知メール（2 節。ログには件数だけを出す） | なし | 手元で `make audit` を実行して詳細を見て、人が直す（5 節） | 手動 |
 | H. 公開エンドポイント | `cmd/audit` の中で、起床 API のルートが `POST /wake` だけで呼び出し制限が `template.yaml` のとおりか、ほかの API・REST API・Function URL・Lambda のリソースポリシーで外から呼べる入口がないかを確かめる（実際にリクエストは送らない）。起床 API の既定のエンドポイントが無効（攻撃を検知して自動停止したまま）なら、それも報告する | 同上 | なし | 同上 | 同上 |
+| I. デプロイに使うロールの権限の過不足 | `make permcheck`（pre-commit と `ci.yml`。`docs/permission-check.md`） | コミットの失敗、PR の失敗表示 | `make permcheck` がその場で直す。リソースを消したあとの不要な権限は `permission-cleanup.yml` が PR を作る | PR をマージする（`permcheck` の成功が必須） | 手動デプロイ（`deploy-setup.md`） |
 
 攻撃の検知と遮断（リクエストの急増など）は #6、料金の通知は #5 で扱う。この仕組みは「設定や依存に穴がないか」を定期的に確かめるもの。
 
@@ -53,6 +54,7 @@ lazy-home は public リポジトリなので、Actions のログとジョブの
 | golangci-lint | `Dockerfile` の `GOLANGCI_LINT_VERSION`、`ci.yml` の `version` | 両方を合わせる |
 | govulncheck | `security.yml` の `golang.org/x/vuln/cmd/govulncheck@...` | 新しいタグにする |
 | zizmor / checkov | `security.yml` の `docker run` のイメージ | `docker buildx imagetools inspect <イメージ>:<タグ>` で digest を調べ、タグと digest を書き換える。手元で同じコマンドを動かして結果を確かめる |
+| CloudFormation のリソーススキーマ | `tools/permcheck/schemas/` | `make permcheck-schemas` で取り直し、`make permcheck` で出た指摘を直す（`permission-check.md` 3 節） |
 
 cfn-lint 専用のコンテナ（`tools/cfn-lint`）は、ベースが認証の要らない公開イメージなので、ベースイメージ（`Dockerfile` のタグと digest）も cfn-lint と依存（`requirements.txt`）も Dependabot が PR を作る。PR の CI（`template` ジョブの `make cfn-lint`）が新しい版で動くので、通ったらマージする。新しい指摘が出たら、テンプレートを直すか、理由を書いて除外する。
 
@@ -108,4 +110,5 @@ cfn-lint 専用のコンテナ（`tools/cfn-lint`）は、ベースが認証の�
 | Dependabot alerts / security updates | 有効 |
 | Secret scanning / Push protection | 有効 |
 | Code scanning（CodeQL default setup） | 有効にする（Go と Actions） |
-| `master` のルールセット | PR 必須、`test` / `lint` / `template` の成功が必須。`security.yml` のジョブは必須にしない |
+| `master` のルールセット | PR 必須、`test` / `lint` / `template` / `permcheck` の成功が必須。`security.yml` のジョブは必須にしない |
+| Actions の「Allow GitHub Actions to create and approve pull requests」（Settings → Actions → General → Workflow permissions） | 有効にする（`permission-cleanup.yml` が PR を作るため）。「Read repository contents and packages permissions」はそのままにする |

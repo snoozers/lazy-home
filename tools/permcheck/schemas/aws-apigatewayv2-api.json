@@ -1,0 +1,50 @@
+{
+  "typeName": "AWS::ApiGatewayV2::Api",
+  "properties": [
+    "ApiEndpoint",
+    "ApiId",
+    "ApiKeySelectionExpression",
+    "BasePath",
+    "Body",
+    "BodyS3Location",
+    "CorsConfiguration",
+    "CredentialsArn",
+    "Description",
+    "DisableExecuteApiEndpoint",
+    "DisableSchemaValidation",
+    "ExecuteApiArn",
+    "FailOnWarnings",
+    "IpAddressType",
+    "Name",
+    "ProtocolType",
+    "RouteKey",
+    "RouteSelectionExpression",
+    "Tags",
+    "Target",
+    "Version"
+  ],
+  "handlers": {
+    "create": [
+      "apigateway:POST",
+      "apigateway:PUT",
+      "s3:getObject"
+    ],
+    "delete": [
+      "apigateway:DELETE",
+      "apigateway:GET",
+      "s3:getObject"
+    ],
+    "read": [
+      "apigateway:GET",
+      "s3:getObject"
+    ],
+    "update": [
+      "apigateway:DELETE",
+      "apigateway:GET",
+      "apigateway:PATCH",
+      "apigateway:POST",
+      "apigateway:PUT",
+      "s3:getObject"
+    ]
+  }
+}

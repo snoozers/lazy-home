@@ -1,0 +1,385 @@
+# デプロイに使う IAM ロールの権限を「不足なし・過剰なし」に保つための設定。make permcheck が読む。
+# 書き方と除外の考え方は docs/permission-check.md。使わなくなった種類の項目は、make permcheck が自動で消す。
+
+region: ap-northeast-1
+
+# テンプレートと、それをデプロイするロール。operations は、テンプレートからは分からない操作
+# （デプロイの道具が呼ぶもの、人の手作業）で、reason に使う場所を書く。
+checks:
+  - name: 自動デプロイ
+    template: template.yaml
+    stack: lazy-home
+    role: {template: infra/bootstrap.yaml, resource: DeployRole, stack: lazy-home-bootstrap}
+    operations:
+      # 呼び出しは AWS CLI v2 の awscli/customizations/cloudformation/deployer.py で確かめた（2026-12-27）。
+      - reason: deploy.yml の aws cloudformation deploy（変更セットの作成・待機・実行）と、出力・失敗したリソースの表示
+        actions:
+          - cloudformation:DescribeStacks
+          - cloudformation:GetTemplateSummary
+          - cloudformation:CreateChangeSet
+          - cloudformation:DescribeChangeSet
+          - cloudformation:ExecuteChangeSet
+          - cloudformation:DescribeStackEvents
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/lazy-home/*"]
+      - reason: タグ（project=lazy-home）付きの変更セットを作るときに確かめられる（サービス認可リファレンスの CreateChangeSet）
+        actions: [cloudformation:TagResource, cloudformation:UntagResource]
+        resources:
+          - "arn:{partition}:cloudformation:{region}:{account}:stack/lazy-home/*"
+          - "arn:{partition}:cloudformation:{region}:{account}:changeSet/*"
+      # awscli/customizations/s3uploader.py: HeadObject（同じ中身があれば置かない）とアップロードだけを呼ぶ。
+      - reason: deploy.yml の aws cloudformation package が、Lambda の zip を置く
+        actions: [s3:GetObject, s3:PutObject]
+        resources: ["arn:{partition}:s3:::lazy-home-artifacts-{account}/*"]
+      - reason: AlertEmail の Endpoint の動的参照（{{resolve:ssm:...}}）を CloudFormation がこのロールの権限で読む
+        actions: [ssm:GetParameters]
+        resources: ["arn:{partition}:ssm:{region}:{account}:parameter/lazy-home/alert/email"]
+      - reason: 【推定】CloudFormation が名前の衝突を調べるときに、既存のトピックを一覧する。スキーマでは list ハンドラーだけにある。不要と確かめられたら外す
+        actions: [sns:ListTopics]
+        resources: ["*"]
+
+  - name: 手動デプロイ（準備用スタック）
+    template: infra/bootstrap.yaml
+    stack: lazy-home-bootstrap
+    role: {template: infra/iam-roles.yaml, resource: OperatorRole, stack: lazy-home-iam-roles}
+    operations:
+      - reason: deploy-setup.md 2 節の aws cloudformation deploy
+        actions:
+          - cloudformation:DescribeStacks
+          - cloudformation:GetTemplateSummary
+          - cloudformation:CreateChangeSet
+          - cloudformation:DescribeChangeSet
+          - cloudformation:ExecuteChangeSet
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/lazy-home-bootstrap/*"]
+      - reason: 【未確認】手順書に使う場所が無い。デプロイが失敗したときに、原因を調べて変更セットを片付けるためのものと考えて残している
+        actions:
+          - cloudformation:DeleteChangeSet
+          - cloudformation:DescribeStackEvents
+          - cloudformation:DescribeStackResources
+          - cloudformation:GetTemplate
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/lazy-home-bootstrap/*"]
+      - reason: deploy-setup.md 2 節の、UPDATE_ROLLBACK_FAILED からの戻し方
+        actions: [cloudformation:ContinueUpdateRollback]
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/lazy-home-bootstrap/*"]
+      - reason: タグ付きの変更セットを作るとき（deploy-setup.md 2 節と 7 節）に確かめられる
+        actions: [cloudformation:TagResource, cloudformation:UntagResource]
+        resources:
+          - "arn:{partition}:cloudformation:{region}:{account}:stack/lazy-home-bootstrap/*"
+          - "arn:{partition}:cloudformation:{region}:{account}:stack/lazy-home/*"
+          - "arn:{partition}:cloudformation:{region}:{account}:changeSet/*"
+      - reason: deploy-setup.md 6 節（作成に失敗したスタックの削除）、6.1 / 8.3 節（出力と API の ID）、7 節（変更セットの確認。実行はしない）
+        actions:
+          - cloudformation:DeleteStack
+          - cloudformation:DescribeStacks
+          - cloudformation:DescribeStackResource
+          - cloudformation:CreateChangeSet
+          - cloudformation:DescribeChangeSet
+          - cloudformation:DeleteChangeSet
+          - cloudformation:GetTemplate
+        resources: ["arn:{partition}:cloudformation:{region}:{account}:stack/lazy-home/*"]
+      - reason: 【未確認】手順書に使う場所が無い。スタックを指定せずにテンプレートを確かめるためのものと考えて残している
+        actions: [cloudformation:ValidateTemplate, cloudformation:GetTemplateSummary]
+        resources: ["*"]
+      - reason: deploy-setup.md 4 節（秘密の登録）と 0.3 節（値の確認）。GetParameters は、7 節の変更セットで動的参照が呼び出し元の権限で読まれる場合の備え
+        actions: [ssm:PutParameter, ssm:GetParameter, ssm:GetParameters, ssm:AddTagsToResource]
+        resources: ["arn:{partition}:ssm:{region}:{account}:parameter/lazy-home/*"]
+      - reason: deploy-setup.md 6.1 節（メールの購読の確認）
+        actions: [sns:ListSubscriptionsByTopic]
+        resources: ["arn:{partition}:sns:{region}:{account}:lazy-home-alerts"]
+      - reason: 【未確認】購読を手で足していたころの権限。今はスタックが管理している（deploy-setup.md 8.1 節）ので、要らない見込み
+        actions: [sns:Subscribe, sns:GetTopicAttributes]
+        resources: ["arn:{partition}:sns:{region}:{account}:lazy-home-alerts"]
+      - reason: 【未確認】購読を手で足していたころの権限。今はスタックが管理している（deploy-setup.md 8.1 節）ので、要らない見込み
+        actions: [sns:Unsubscribe]
+        resources: ["arn:{partition}:sns:{region}:{account}:lazy-home-alerts:*"]
+      - reason: deploy-setup.md 7 節（自動停止中でないことの確認）と 8.3 節（自動停止からの復旧）
+        actions: [lambda:GetFunctionConcurrency, lambda:DeleteFunctionConcurrency]
+        resources: ["arn:{partition}:lambda:{region}:{account}:function:lazy-home-wake"]
+      - reason: deploy-setup.md 7 節（自動停止中でないことの確認）と 8.3 節（自動停止からの復旧）
+        actions: [apigateway:GET, apigateway:PATCH]
+        resources: ["arn:{partition}:apigateway:{region}::/apis/*"]
+      - reason: deploy-setup.md 8.5 節（通知と自動停止の動作確認）
+        actions: [cloudwatch:SetAlarmState]
+        resources: ["arn:{partition}:cloudwatch:{region}:{account}:alarm:lazy-home-*"]
+      - reason: deploy-setup.md 4 節（登録したパラメータの一覧）
+        actions: [ssm:DescribeParameters]
+        resources: ["*"]
+      - reason: 【未確認】手順書に使う場所が無い。作業中にコンソールの一覧画面を見るためのもの（infra/iam-roles.yaml の ConsoleListing）
+        actions: [iam:ListOpenIDConnectProviders, iam:ListRoles, cloudwatch:DescribeAlarms]
+        resources: ["*"]
+
+# どのロールとも比べないテンプレート。infra/ のテンプレートは、checks かここのどちらかに必ず書く。
+unchecked_templates:
+  - template: infra/iam-roles.yaml
+    reason: >-
+      作業用ロール自身を含むので、ルートユーザーだけがデプロイする（deploy-setup.md 0.1 節）。
+      作業用ロールと比べると、自分の権限を広げられる権限を「不足」として求めてしまう
+
+# リソースの種類ごとの、ARN の作り方と除外。{プロパティ名} は値に、無ければ CloudFormation が付ける名前（スタック名-論理ID-*）になる。
+types:
+  AWS::ApiGatewayV2::Api:
+    service: apigateway
+    ref: "*"
+    arns:
+      - "arn:{partition}:apigateway:{region}::/apis/*"
+      - "arn:{partition}:apigateway:{region}::/apis"
+      - "arn:{partition}:apigateway:{region}::/tags/*"
+    exclusions:
+      - reason: API の定義はテンプレートに直接書く（S3 に置かない）
+        unless_property: [BodyS3Location]
+        actions: [s3:GetObject]
+
+  AWS::ApiGatewayV2::Stage:
+    service: apigateway
+    ref: "{StageName}"
+    arns:
+      - "arn:{partition}:apigateway:{region}::/apis/*"
+      - "arn:{partition}:apigateway:{region}::/tags/*"
+
+  AWS::CloudWatch::Alarm:
+    service: cloudwatch
+    ref: "{AlarmName}"
+    arns: ["arn:{partition}:cloudwatch:{region}:{account}:alarm:{AlarmName}"]
+    unscoped:
+      - reason: 今のロールは全体への許可で動いている。アラームの ARN に絞れるかは確かめていない
+        actions: [cloudwatch:DescribeAlarms]
+
+  AWS::IAM::ManagedPolicy:
+    service: iam
+    ref: "arn:{partition}:iam::{account}:policy/{ManagedPolicyName}"
+    arns: ["arn:{partition}:iam::{account}:policy/{ManagedPolicyName}"]
+    extra:
+      - reason: スタックのタグの付け外し。スキーマには無いが、CloudFormation は今のタグを読んで差分を付け外しする（2026-12-05 のコミット 38e8d5a）
+        actions: [iam:ListPolicyTags, iam:TagPolicy, iam:UntagPolicy]
+    exclusions:
+      - reason: ポリシーをグループに付けない
+        unless_property: [Groups]
+        actions: [iam:AttachGroupPolicy, iam:DetachGroupPolicy]
+      - reason: ポリシーをロールに付けない（権限境界として名前で参照するだけ）
+        unless_property: [Roles]
+        actions: [iam:AttachRolePolicy, iam:DetachRolePolicy]
+      - reason: ポリシーをユーザーに付けない
+        unless_property: [Users]
+        actions: [iam:AttachUserPolicy, iam:DetachUserPolicy]
+
+  AWS::IAM::OIDCProvider:
+    service: iam
+    # ARN の末尾は Url から https:// を除いたもの。URL はアカウントに 1 つなので、そのまま書く。
+    ref: "arn:{partition}:iam::{account}:oidc-provider/token.actions.githubusercontent.com"
+    arns: ["arn:{partition}:iam::{account}:oidc-provider/token.actions.githubusercontent.com"]
+    exclusions:
+      - reason: IAM Identity Center と連携しない。どちらの操作も無いロールで、作成とタグ付けの更新に成功している
+        unless_property: [ContextProvider, IdentityCenterInstanceArn, IdentityStoreArn]
+        actions: [sso:ListInstances, iam:UpdateOpenIDConnectProvider]
+
+  AWS::IAM::Role:
+    service: iam
+    ref: "{RoleName}"
+    arns: ["arn:{partition}:iam::{account}:role/{RoleName}"]
+    extra:
+      - reason: スタックのタグの付け外し。スキーマには無いが、CloudFormation は今のタグを読む（2026-12-05 のコミット 38e8d5a）
+        actions: [iam:ListRoleTags]
+    exclusions:
+      - reason: 信頼ポリシーは普段は変わらない。変えるときだけ、ロールに一時的に足す（deploy-setup.md 0.3 節）
+        unless_changed: [AssumeRolePolicyDocument]
+        actions: [iam:UpdateAssumeRolePolicy]
+      - reason: 説明は普段は変わらない。変えるときだけ足す
+        unless_changed: [Description]
+        actions: [iam:UpdateRoleDescription]
+      - reason: 権限境界を外させない。外すとデプロイが失敗するのが意図どおり（infra/bootstrap.yaml の WakeFunctionRoleGrantWithinBoundary）
+        never: true
+        actions: [iam:DeleteRolePermissionsBoundary]
+      - reason: 権限境界の無いロールには要らない
+        unless_property: [PermissionsBoundary]
+        actions: [iam:PutRolePermissionsBoundary]
+      - reason: マネージドポリシーを付けないロールには要らない
+        unless_property: [ManagedPolicyArns]
+        actions: [iam:AttachRolePolicy, iam:DetachRolePolicy]
+
+  AWS::Lambda::Function:
+    service: lambda
+    ref: "{FunctionName}"
+    arns: ["arn:{partition}:lambda:{region}:{account}:function:{FunctionName}"]
+    action_arns:
+      iam:PassRole: ["{Role}"]
+      # Code は aws cloudformation package が、infra/bootstrap.yaml の ArtifactBucket の場所に書き換える。
+      s3:GetObject: ["arn:{partition}:s3:::lazy-home-artifacts-{account}/*"]
+    exclusions:
+      - reason: 関数を VPC に入れない（.checkov.yaml の CKV_AWS_117）
+        unless_property: [VpcConfig]
+        actions: [ec2:DescribeNetworkInterfaces, ec2:DescribeSecurityGroups, ec2:DescribeSubnets, ec2:DescribeVpcs]
+      - reason: 環境変数の暗号化にカスタマー管理キーを使わない（.checkov.yaml の CKV_AWS_173）
+        unless_property: [KmsKeyArn]
+        actions: [kms:CreateGrant, kms:Decrypt, kms:DescribeKey, kms:Encrypt, kms:GenerateDataKey]
+      - reason: ファイルシステムをマウントしない
+        unless_property: [FileSystemConfigs]
+        actions: [elasticfilesystem:DescribeMountTargets, s3files:ListMountTargets]
+      - reason: コンテナイメージではなく zip で配る（PackageType を書かない = Zip）
+        unless_property: [PackageType, Code.ImageUri]
+        actions: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+      - reason: zip をオブジェクトのバージョンを指定せずに参照する
+        unless_property: [Code.S3ObjectVersion]
+        actions: [s3:GetObjectVersion]
+      - reason: コード署名を使わない（設定を読む GetFunctionCodeSigningConfig は read で要るので残す）
+        unless_property: [CodeSigningConfigArn]
+        actions: [lambda:DeleteFunctionCodeSigningConfig, lambda:GetCodeSigningConfig, lambda:PutFunctionCodeSigningConfig]
+      - reason: レイヤーを使わない
+        unless_property: [Layers]
+        actions: [lambda:GetLayerVersion]
+      - reason: ランタイムの更新方法を変えない（読む GetRuntimeManagementConfig は read で要るので残す）
+        unless_property: [RuntimeManagementConfig]
+        actions: [lambda:PutRuntimeManagementConfig]
+      - reason: 再帰ループの検出の設定を変えない（読む GetFunctionRecursionConfig は read で要るので残す）
+        unless_property: [RecursiveLoop]
+        actions: [lambda:PutFunctionRecursionConfig]
+      - reason: Lambda Managed Instances を使わない
+        unless_property: [CapacityProviderConfig, FunctionScalingConfig]
+        actions: [lambda:PassCapacityProvider, lambda:PutFunctionScalingConfig]
+      - reason: バージョンを発行しない
+        unless_property: [PublishToLatestPublished]
+        actions: [lambda:PublishVersion]
+
+  AWS::Lambda::Permission:
+    service: lambda
+    ref: "*"
+    arns: ["arn:{partition}:lambda:{region}:{account}:function:{FunctionName}"]
+
+  AWS::Logs::LogGroup:
+    service: logs
+    ref: "{LogGroupName}"
+    # 操作によって、末尾に :* が付く形と付かない形のどちらかで判定される。
+    arns:
+      - "arn:{partition}:logs:{region}:{account}:log-group:{LogGroupName}"
+      - "arn:{partition}:logs:{region}:{account}:log-group:{LogGroupName}:*"
+    unscoped:
+      - reason: CloudFormation は名前の接頭辞で一覧して探すので、ロググループの ARN では絞れない
+        actions: [logs:DescribeLogGroups]
+    exclusions:
+      - reason: ロググループを KMS で暗号化しない（.checkov.yaml の CKV_AWS_158）
+        unless_property: [KmsKeyId]
+        actions: [logs:AssociateKmsKey, logs:DisassociateKmsKey]
+      - reason: データ保護ポリシーを設定しない。読み取りも無いロールで、作成と更新に成功している
+        unless_property: [DataProtectionPolicy]
+        actions: [logs:DeleteDataProtectionPolicy, logs:GetDataProtectionPolicy, logs:PutDataProtectionPolicy]
+      - reason: フィールドインデックスを使わない。読み取りも無いロールで、作成と更新に成功している
+        unless_property: [FieldIndexPolicies]
+        actions: [logs:DeleteIndexPolicy, logs:DescribeIndexPolicies, logs:PutIndexPolicy]
+      - reason: ロググループにリソースポリシーを付けない。読み取りも無いロールで、作成と更新に成功している
+        unless_property: [ResourcePolicyDocument]
+        actions: [logs:DeleteResourcePolicy, logs:DescribeResourcePolicies, logs:PutResourcePolicy]
+      - reason: ベアラートークン認証を使わない
+        unless_property: [BearerTokenAuthenticationEnabled]
+        actions: [logs:PutBearerTokenAuthentication]
+      - reason: 削除保護を設定しない
+        unless_property: [DeletionProtectionEnabled]
+        actions: [logs:PutLogGroupDeletionProtection]
+      - reason: >-
+          ログの配信（Firehose / S3）用で、どのプロパティにも対応しない。s3:REST.PUT.OBJECT は IAM の操作名ではない（スキーマの誤記）。
+          これらが無いロールで、作成と更新に成功している
+        actions: [firehose:TagDeliveryStream, logs:CreateLogDelivery, s3:REST.PUT.OBJECT]
+
+  AWS::S3::Bucket:
+    service: s3
+    ref: "{BucketName}"
+    arns: ["arn:{partition}:s3:::{BucketName}"]
+    exclusions:
+      - reason: レプリケーションを使わない
+        unless_property: [ReplicationConfiguration]
+        actions: [iam:PassRole, s3:DeleteBucketReplication, s3:PutBucketReplication, s3:PutReplicationConfiguration]
+      - reason: S3 Metadata（メタデータテーブル）を使わない
+        unless_property: [MetadataConfiguration, MetadataTableConfiguration]
+        actions:
+          - s3:CreateBucketMetadataTableConfiguration
+          - s3:DeleteBucketMetadataTableConfiguration
+          - s3:UpdateBucketMetadataAnnotationTableConfiguration
+          - s3:UpdateBucketMetadataInventoryTableConfiguration
+          - s3:UpdateBucketMetadataJournalTableConfiguration
+          - s3tables:CreateNamespace
+          - s3tables:CreateTable
+          - s3tables:CreateTableBucket
+          - s3tables:GetTable
+          - s3tables:GetTableMetadataLocation
+          - s3tables:PutTableBucketPolicy
+          - s3tables:PutTableEncryption
+          - s3tables:PutTablePolicy
+          - s3tables:UpdateTableMetadataLocation
+      - reason: ACL を使わない。これらが無いロールで、作成に成功している（2026-12-27）
+        unless_property: [AccessControl]
+        actions: [s3:DeleteObject, s3:GetBucketAcl, s3:PutBucketAcl, s3:PutObjectAcl]
+      - reason: 転送の高速化を使わない
+        unless_property: [AccelerateConfiguration]
+        actions: [s3:PutAccelerateConfiguration]
+      - reason: 分析を使わない
+        unless_property: [AnalyticsConfigurations]
+        actions: [s3:DeleteBucketAnalyticsConfiguration, s3:PutAnalyticsConfiguration]
+      - reason: ABAC の設定を変えない
+        unless_property: [AbacStatus]
+        actions: [s3:PutBucketAbac]
+      - reason: CORS を使わない
+        unless_property: [CorsConfiguration]
+        actions: [s3:DeleteBucketCors, s3:PutBucketCORS]
+      - reason: 既定のストレージクラスを変えない
+        unless_property: [DefaultStorageClass]
+        actions: [s3:PutBucketDefaultStorageClass]
+      - reason: アクセスログを取らない（.checkov.yaml の CKV_AWS_18）
+        unless_property: [LoggingConfiguration]
+        actions: [s3:PutBucketLogging]
+      - reason: イベント通知を使わない
+        unless_property: [NotificationConfiguration]
+        actions: [s3:PutBucketNotification]
+      - reason: オブジェクトロックを使わない
+        unless_property: [ObjectLockConfiguration, ObjectLockEnabled]
+        actions: [s3:PutBucketObjectLockConfiguration, s3:PutObjectLockConfiguration]
+      - reason: オブジェクトの所有者の設定を既定から変えない
+        unless_property: [OwnershipControls]
+        actions: [s3:PutBucketOwnershipControls]
+      - reason: バージョニングを使わない（.checkov.yaml の CKV_AWS_21）
+        unless_property: [VersioningConfiguration]
+        actions: [s3:PutBucketVersioning]
+      - reason: 静的サイトの公開に使わない
+        unless_property: [WebsiteConfiguration]
+        actions: [s3:DeleteBucketWebsite, s3:PutBucketWebsite]
+      - reason: Intelligent-Tiering の設定を使わない
+        unless_property: [IntelligentTieringConfigurations]
+        actions: [s3:PutIntelligentTieringConfiguration]
+      - reason: インベントリを使わない
+        unless_property: [InventoryConfigurations]
+        actions: [s3:PutInventoryConfiguration]
+      - reason: リクエストの指標を使わない
+        unless_property: [MetricsConfigurations]
+        actions: [s3:DeleteBucketMetricsConfiguration, s3:PutMetricsConfiguration]
+      - reason: 暗号化の設定は外さない。変えるときだけ足す
+        unless_changed: [BucketEncryption]
+        actions: [s3:DeleteBucketEncryption]
+      - reason: ライフサイクルの設定は外さない。変えるときだけ足す
+        unless_changed: [LifecycleConfiguration]
+        actions: [s3:DeleteBucketLifecycle]
+
+  AWS::SNS::Subscription:
+    service: sns
+    ref: "{TopicArn}:*"
+    # 購読の操作（Unsubscribe など）も、トピックの ARN で判定される（サービス認可リファレンス。infra/bootstrap.yaml の AlertTopicSubscriptions）。
+    arns: ["{TopicArn}"]
+    exclusions:
+      - reason: Firehose への配信に使うロールを指定しない
+        unless_property: [SubscriptionRoleArn]
+        actions: [iam:GetRole, iam:PassRole]
+
+  AWS::SNS::Topic:
+    service: sns
+    ref: "arn:{partition}:sns:{region}:{account}:{TopicName}"
+    arns: ["arn:{partition}:sns:{region}:{account}:{TopicName}"]
+    exclusions:
+      - reason: 配信の状態をログに残す設定を使わない
+        unless_property: [DeliveryStatusLogging]
+        actions: [iam:GetRole, iam:PassRole]
+      - reason: データ保護ポリシーを設定しない（読む GetDataProtectionPolicy は read で要るので残す）
+        unless_property: [DataProtectionPolicy]
+        actions: [sns:PutDataProtectionPolicy]
+      - reason: 購読はトピックの中に書かず、AWS::SNS::Subscription で作る
+        unless_property: [Subscription]
+        actions: [sns:Subscribe, sns:Unsubscribe]
+
+  AWS::SNS::TopicPolicy:
+    service: sns
+    ref: "*"
+    arns: ["{Topics}"]

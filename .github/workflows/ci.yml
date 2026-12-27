@@ -68,3 +68,22 @@ jobs:
             go.sum
       # deploy.yml と同じスクリプトでビルドする。
       - run: .github/scripts/build-functions.sh
+
+  # デプロイに使うロールの権限の過不足（docs/permission-check.md）。手元の pre-commit と同じコマンドを動かし、
+  # 自動で直した差分が出たら失敗にする。関係するファイルが変わっていない PR では、検証せずに成功する。
+  permcheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # master との分岐点のテンプレートと比べるため
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+      - run: make permcheck
+      - run: git diff --exit-code

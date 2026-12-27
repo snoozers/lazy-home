@@ -1,0 +1,55 @@
+{
+  "typeName": "AWS::SNS::Topic",
+  "properties": [
+    "ArchivePolicy",
+    "ContentBasedDeduplication",
+    "DataProtectionPolicy",
+    "DeliveryStatusLogging",
+    "DisplayName",
+    "FifoThroughputScope",
+    "FifoTopic",
+    "KmsMasterKeyId",
+    "MaximumMessageSize",
+    "SignatureVersion",
+    "Subscription",
+    "Tags",
+    "TopicArn",
+    "TopicName",
+    "TracingConfig"
+  ],
+  "handlers": {
+    "create": [
+      "iam:GetRole",
+      "iam:PassRole",
+      "sns:CreateTopic",
+      "sns:GetTopicAttributes",
+      "sns:PutDataProtectionPolicy",
+      "sns:Subscribe",
+      "sns:TagResource"
+    ],
+    "delete": [
+      "sns:DeleteTopic",
+      "sns:GetTopicAttributes"
+    ],
+    "read": [
+      "sns:GetDataProtectionPolicy",
+      "sns:GetTopicAttributes",
+      "sns:ListSubscriptionsByTopic",
+      "sns:ListTagsForResource"
+    ],
+    "update": [
+      "iam:GetRole",
+      "iam:PassRole",
+      "sns:GetDataProtectionPolicy",
+      "sns:GetTopicAttributes",
+      "sns:ListSubscriptionsByTopic",
+      "sns:ListTagsForResource",
+      "sns:PutDataProtectionPolicy",
+      "sns:SetTopicAttributes",
+      "sns:Subscribe",
+      "sns:TagResource",
+      "sns:Unsubscribe",
+      "sns:UntagResource"
+    ]
+  }
+}

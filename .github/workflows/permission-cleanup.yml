@@ -1,0 +1,78 @@
+# 不要になったロールの権限を消す PR を自動で作る（docs/permission-check.md）。
+# リソースを消すデプロイには、そのリソースの削除の権限が要る。そのため、消す PR では権限を残し、
+# デプロイが終わったあとにこのワークフローが権限を消す PR を作る。マージとロールのデプロイは人が行う。
+#
+# AWS には接続しない。リポジトリの設定「Allow GitHub Actions to create and approve pull requests」が要る。
+name: permission-cleanup
+
+on:
+  # template.yaml の分。deploy は master への push と手動実行でしか動かず、このジョブも master のコードだけを使う。
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [deploy]
+    types: [completed]
+    branches: [master]
+  # infra/bootstrap.yaml の分。デプロイは手動なので、マージを合図にする。
+  push:
+    branches: [master]
+    paths:
+      - "infra/bootstrap.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: permission-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read # 最後に成功したデプロイを調べるため
+      contents: write # 権限を消すブランチを push するため
+      pull-requests: write # PR を作るため
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          persist-credentials: false
+          fetch-depth: 0
+      # 今の template.yaml がまだデプロイされていなければ、消すリソースの権限がまだ要る。
+      # デプロイが成功すれば workflow_run でもう一度動くので、ここでは何もせずに終わる。
+      - name: Check that the template is deployed
+        id: deployed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/runs?branch=master&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
+          if [[ -n "$sha" ]] && git diff --quiet "$sha" HEAD -- template.yaml; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "今の template.yaml はまだデプロイされていないので、何もしません。"
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.deployed.outputs.ok == 'true'
+        with:
+          go-version-file: go.mod
+          cache: false # 書き込み権限のあるジョブなので、キャッシュを使わない
+      # 手で直すものが残ると失敗するが、自動で直せた分の PR は作る。最後のステップで失敗にして知らせる。
+      - name: Find unused permissions
+        id: check
+        if: steps.deployed.outputs.ok == 'true'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          make --no-print-directory permcheck-all | tee "$RUNNER_TEMP/report.txt"
+      - name: Open or update the pull request
+        if: steps.deployed.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/open-cleanup-pr.sh "$RUNNER_TEMP/report.txt"
+      - name: Fail if something needs a manual fix
+        if: steps.check.outcome == 'failure'
+        run: exit 1

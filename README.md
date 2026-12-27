@@ -33,11 +33,13 @@ AwakeSync ──POST /wake──▶ API Gateway (HTTP API) ──▶ Lambda lazy
 | `cmd/wake` | 起床 API の Lambda |
 | `cmd/guard` | 攻撃を検知したときの通知・停止用 Lambda |
 | `cmd/audit` | AWS アカウントの設定を読み取りだけで確かめる監査プログラム（Lambda ではない） |
-| `internal/` | 設定の読み込み（SSM）、SwitchBot・LINE のクライアント |
+| `cmd/permcheck` | デプロイに使うロールの権限の過不足を調べて直すプログラム（Lambda ではない） |
+| `internal/` | 設定の読み込み（SSM）、SwitchBot・LINE のクライアント、権限の検証の中身 |
 | `template.yaml` | アプリのリソース（CloudFormation） |
 | `infra/` | デプロイ用ロール、作業用ロール、Lambda の zip の置き場のテンプレート（手動でデプロイ） |
 | `tools/cfn-lint` | テンプレートの検査（cfn-lint）用のコンテナ |
-| `docs/` | 要件定義、デプロイの準備、セキュリティチェック |
+| `tools/permcheck` | 権限の検証の設定と、CloudFormation のリソーススキーマ |
+| `docs/` | 要件定義、デプロイの準備、セキュリティチェック、権限の検証 |
 
 ## development
 Go のコマンドは開発用コンテナ（`compose.yaml`）の中で動かすので、手元に Go は要りません。Docker だけ用意してください。
@@ -47,6 +49,7 @@ make test     # テスト（レースディテクタとカバレッジ付き）
 make lint     # go vet と golangci-lint
 make fmt      # 整形
 make cfn-lint # CloudFormation のテンプレートの検査（cfn-lint。CI も同じコマンド）
+make permcheck # デプロイに使うロールの権限の過不足を調べて直す（pre-commit と CI も同じコマンド）
 make shell    # 開発用コンテナのシェル
 make audit    # AWS の設定チェックを詳細付きで実行（先に aws login）
 ```
