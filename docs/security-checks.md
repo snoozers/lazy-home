@@ -9,11 +9,11 @@
 | 領域 | 検知 | 通知 | 修正案 | 承認 | 反映 |
 |---|---|---|---|---|---|
 | A. 依存ライブラリと Go 本体の脆弱性 | Dependabot alerts（脆弱性の公開時）と、govulncheck（`security.yml`。PR・master への push・週 1 回） | Dependabot alerts のメール。週 1 回の govulncheck で見つかったら GitHub の通知メール（2 節） | Dependabot security updates が PR を作る（Go モジュール）。Go 本体は手で直す（4 節） | PR をマージする（ルールセットで CI の成功が必須） | `go.mod` が変われば `deploy.yml` がデプロイする |
-| B. 依存ライブラリと Actions の更新 | Dependabot version updates（`.github/dependabot.yml`。週 1 回、公開から 7 日たった版だけ） | PR が届く | Dependabot が PR を作る | PR をマージする | 同上（Actions は次の実行から使われる） |
+| B. 依存ライブラリ、Actions、cfn-lint の更新 | Dependabot version updates（`.github/dependabot.yml`。週 1 回、公開から 7 日たった版だけ） | PR が届く | Dependabot が PR を作る | PR をマージする | 同上（Actions は次の実行から使われる） |
 | C. コードの静的解析 | CodeQL の default setup（Go と Actions。PR と週 1 回）、gosec（`ci.yml` の lint） | Code scanning alerts（Security タブとメール）、PR の失敗表示 | なし（Copilot Autofix が出れば参考にする） | 人が直した PR をマージする | 同上 |
 | D. シークレットの混入 | Secret scanning と Push protection（リポジトリの設定。push の時点で止める） | Secret scanning alerts のメール | なし | 漏れた鍵を無効にして再発行し、SSM の値を更新する | SSM の値は次の呼び出しから使われる |
 | E. ワークフローの危険な書き方 | zizmor（`security.yml`。PR・push・週 1 回） | PR の失敗表示。週 1 回の実行で見つかったら GitHub の通知メール（2 節） | なし | 人が直した PR をマージする | 次の実行から |
-| F. IaC の設定ミス | checkov（`security.yml`。`template.yaml` と `infra/*.yaml`）と cfn-lint（`ci.yml`） | 同上 | なし | 人が直した PR をマージする | `template.yaml` は `deploy.yml`、`infra/*.yaml` は手動デプロイ（`deploy-setup.md`） |
+| F. IaC の設定ミス | checkov（`security.yml`。`template.yaml` と `infra/*.yaml`）と cfn-lint（`make cfn-lint`。`ci.yml` も同じコマンド） | 同上 | なし | 人が直した PR をマージする | `template.yaml` は `deploy.yml`、`infra/*.yaml` は手動デプロイ（`deploy-setup.md`） |
 | G. AWS アカウントの設定 | `cmd/audit`（週 1 回。監査用ロールで読み取りだけ）。ルートの MFA とアクセスキー、IAM ユーザーのアクセスキー、CloudTrail、IAM Access Analyzer、スタックのドリフト | GitHub の通知メール（2 節。ログには件数だけを出す） | なし | 手元で `make audit` を実行して詳細を見て、人が直す（5 節） | 手動 |
 | H. 公開エンドポイント | `cmd/audit` の中で、起床 API のルートが `POST /wake` だけで呼び出し制限が `template.yaml` のとおりか、ほかの API・REST API・Function URL・Lambda のリソースポリシーで外から呼べる入口がないかを確かめる（実際にリクエストは送らない）。起床 API の既定のエンドポイントが無効（攻撃を検知して自動停止したまま）なら、それも報告する | 同上 | なし | 同上 | 同上 |
 
@@ -51,9 +51,10 @@ lazy-home は public リポジトリなので、Actions のログとジョブの
 |---|---|---|
 | Go 本体 | `go.mod` の `go` 行、`Dockerfile` のベースイメージ（タグと digest） | 両方を同じバージョンにする。CI は `go.mod` から Go を入れる |
 | golangci-lint | `Dockerfile` の `GOLANGCI_LINT_VERSION`、`ci.yml` の `version` | 両方を合わせる |
-| SAM CLI | `ci.yml` と `deploy.yml` の `version` | 両方を合わせる |
 | govulncheck | `security.yml` の `golang.org/x/vuln/cmd/govulncheck@...` | 新しいタグにする |
 | zizmor / checkov | `security.yml` の `docker run` のイメージ | `docker buildx imagetools inspect <イメージ>:<タグ>` で digest を調べ、タグと digest を書き換える。手元で同じコマンドを動かして結果を確かめる |
+
+cfn-lint 専用のコンテナ（`tools/cfn-lint`）は、ベースが認証の要らない公開イメージなので、ベースイメージ（`Dockerfile` のタグと digest）も cfn-lint と依存（`requirements.txt`）も Dependabot が PR を作る。PR の CI（`template` ジョブの `make cfn-lint`）が新しい版で動くので、通ったらマージする。新しい指摘が出たら、テンプレートを直すか、理由を書いて除外する。
 
 ## 5. 問題が見つかったときの対応
 
@@ -107,4 +108,4 @@ lazy-home は public リポジトリなので、Actions のログとジョブの
 | Dependabot alerts / security updates | 有効 |
 | Secret scanning / Push protection | 有効 |
 | Code scanning（CodeQL default setup） | 有効にする（Go と Actions） |
-| `master` のルールセット | PR 必須、`test` / `lint` / `sam` の成功が必須。`security.yml` のジョブは必須にしない |
+| `master` のルールセット | PR 必須、`test` / `lint` / `template` の成功が必須。`security.yml` のジョブは必須にしない |

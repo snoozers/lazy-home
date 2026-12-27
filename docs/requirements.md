@@ -347,6 +347,7 @@ iOS の位置情報トリガー（領域監視）について分かっている�
 | DynamoDB（オンデマンド） | 在否などの状態（未使用。外出・帰宅を作るときに要否を決める） | 無料枠内 |
 | SSM Parameter Store（標準） | トークン類の保管 | 無料。Secrets Manager は1件あたり月 0.4 USD かかるので使わない |
 | CloudWatch Logs | ログ | 保持期間を短くすれば数円 |
+| S3 | Lambda の zip の置き場（`infra/bootstrap.yaml` の `ArtifactBucket`） | 1 回のデプロイで約 22 MB、180 日で消す。月 20 回デプロイしても数 GB で月 10 円程度 |
 | CloudWatch アラーム | 攻撃の検知（8.2） | 3 個。無料枠（10 個）内 |
 | SNS | 通知（8.3） | メールと Lambda への配信。無料枠内 |
 
@@ -358,7 +359,7 @@ iOS の位置情報トリガー（領域監視）について分かっている�
 
 | サービス | 用途 | 課金の形 | 通知 |
 |---|---|---|---|
-| AWS（ap-northeast-1） | 上の表のサービスと、SAM の成果物置き場の S3 | 使った分だけ | 予算 `LazyHome`（6.4.2） |
+| AWS（ap-northeast-1） | 上の表のサービスと、Lambda の zip の置き場の S3 | 使った分だけ | 予算 `LazyHome`（6.4.2） |
 | AwakeSync Pro | アラーム | 年額の固定（約100円） | 不要 |
 | LINE Messaging API | 失敗の通知 | 無料プラン。上限を超えると送れなくなるだけ | 不要 |
 | SwitchBot API / SESAME | 機器の操作 | 無料。1日の呼び出し回数に上限がある | 不要 |
@@ -385,7 +386,7 @@ AWS Budgets の予算 `LazyHome` で、lazy-home の月の費用を見張る。�
 #### 6.4.3 タグの方針
 
 - lazy-home の AWS リソースには、すべてタグ `project=lazy-home` を付ける。付いていないリソースの費用は予算に入らない。
-- CloudFormation のスタックは、デプロイのときにスタックへタグを付ける（`sam deploy` / `aws cloudformation deploy` の `--tags project=lazy-home`）。スタックのタグは、タグを付けられる中のリソースすべてに広がるので、テンプレートのリソースごとには書かない。`--tags` はデプロイのたびに必ず付ける。タグを指定せずに更新すると、スタックのタグが外れることがある。
+- CloudFormation のスタックは、デプロイのときにスタックへタグを付ける（`aws cloudformation deploy` の `--tags project=lazy-home`）。スタックのタグは、タグを付けられる中のリソースすべてに広がるので、テンプレートのリソースごとには書かない。`--tags` はデプロイのたびに必ず付ける。タグを指定せずに更新すると、スタックのタグが外れることがある。
 - スタックのタグを付けるには、デプロイする人・ロールに `cloudformation:TagResource` / `UntagResource` と、中のリソースの種類ごとのタグ付けの権限（`lambda:TagResource`、`iam:TagRole` など）が要る。新しい種類のリソースを足すときは、デプロイ用ロール（`infra/bootstrap.yaml`）や作業用ロール（`infra/iam-roles.yaml`）にその種類のタグ付けの権限も足す。
 - CloudFormation の外で作るリソースには、作るときに手でタグを付ける。
 
@@ -393,7 +394,6 @@ AWS Budgets の予算 `LazyHome` で、lazy-home の月の費用を見張る。�
 
 | もの | 理由 | 見込み |
 |---|---|---|
-| SAM の成果物置き場の S3 バケット（`aws-sam-cli-managed-default` スタック） | `sam deploy --resolve-s3` で SAM CLI が別に作るスタックで、`--tags` の対象外 | 数 MB の保存で月1円未満 |
 | タグを付けられない種類（SNS の購読・トピックポリシー、Lambda の実行許可など） | タグの仕組みが無い | これら自体は課金されない |
 
 ### 6.5 出典

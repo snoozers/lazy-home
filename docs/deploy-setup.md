@@ -8,8 +8,8 @@
 | スタック | テンプレート | デプロイする人 | 中身 |
 |---|---|---|---|
 | `lazy-home-iam-roles` | `infra/iam-roles.yaml` | ルートユーザーが CloudShell で手動で | 手作業用の IAM ロール `lazy-home-operator` と閲覧用ロール `lazy-home-viewer`（どちらも MFA 必須）、`lazy-home` ユーザーに常時付ける最小限の権限 |
-| `lazy-home-bootstrap` | `infra/bootstrap.yaml` | 人が作業用ロールで手動で | GitHub の OIDC プロバイダ、デプロイ用 IAM ロール `github-actions-lazy-home-deploy` とその権限 |
-| `lazy-home` | `template.yaml` | GitHub Actions（master への push） | 起床 API（HTTP API、Lambda、ロググループ）。SAM の成果物置き場として `aws-sam-cli-managed-default` スタックも自動で作られる |
+| `lazy-home-bootstrap` | `infra/bootstrap.yaml` | 人が作業用ロールで手動で | GitHub の OIDC プロバイダ、デプロイ用 IAM ロール `github-actions-lazy-home-deploy` とその権限、Lambda の zip を置く S3 バケット |
+| `lazy-home` | `template.yaml` | GitHub Actions（master への push） | 起床 API（HTTP API、Lambda、ロググループ）、攻撃の検知と停止用 Lambda（8 節） |
 
 デプロイ用ロールを GitHub Actions からデプロイすると、ロールが自分の権限を広げられてしまう。そのため準備用スタックは人が作業用ロールで手動でデプロイする。作業用ロールのスタックも同じ理由で、ルートユーザーだけがデプロイする。
 
@@ -23,7 +23,7 @@
 - IAM ユーザー `lazy-home` が常時持つ権限は、作業用ロール・閲覧用ロールを引き受けることと自分の MFA の管理、`aws login` に必要な AWS 管理ポリシー `SignInLocalDevelopmentAccess` だけ。アクセスキーは作らない。
 - コンソールで画面を眺めるだけのときは、閲覧用ロール `lazy-home-viewer`（AWS 管理ポリシー `ViewOnlyAccess`）を使う。設定や一覧は見られるが、データの中身（SSM の値、S3 のオブジェクトなど）は読めない。
 - 作業用ロール・閲覧用ロールは、MFA を通してサインインしたときだけ引き受けられる（信頼ポリシーの `aws:MultiFactorAuthPresent`）。CLI では `aws login` でサインインする。`aws login` の認証情報はこの条件を満たす。
-- 作業用ロールの権限で作れる・変えられる IAM の対象は、GitHub 用の OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけ。ほかに `/lazy-home/*` の SSM パラメータを登録できる。アプリのスタック `lazy-home` は、読む（`DescribeStacks` / `DescribeStackResource`。6.1・8.3 で使う）ことと、初回の作成に失敗した空のスタックを消す（6 節）ことだけができ、変更はできない。`AdministratorAccess` や `IAMFullAccess` は付けない。中身は `infra/iam-roles.yaml` が正本。
+- 作業用ロールの権限で作れる・変えられる IAM の対象は、GitHub 用の OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけ。ほかに `/lazy-home/*` の SSM パラメータの登録と、Lambda の zip を置く S3 バケットの設定の変更（中のオブジェクトの読み書きはできない）ができる。アプリのスタック `lazy-home` は、読む（`DescribeStacks` / `DescribeStackResource` / `GetTemplate`。6.1・7・8.3 で使う）こと、変更セットを作って中身を見る（7 節。実行はできない）こと、初回の作成に失敗した空のスタックを消す（6 節）ことだけができ、変更はできない。`AdministratorAccess` や `IAMFullAccess` は付けない。中身は `infra/iam-roles.yaml` が正本。
 
 ### 0.1 ロールのスタックをデプロイする（最初の一度と、ロールの権限を変えるときだけ）
 
@@ -114,12 +114,14 @@ aws cloudformation deploy \
 作られるもの（中身は `infra/bootstrap.yaml` が正本）:
 
 - GitHub の OIDC プロバイダ（URL `https://token.actions.githubusercontent.com`、対象者 `sts.amazonaws.com`）
+- Lambda の zip を置く S3 バケット `lazy-home-artifacts-<ACCOUNT_ID>`
+  - `deploy.yml` の `aws cloudformation package` が zip を置く。180 日たった zip は自動で消える（動いている Lambda はコードを写し取っているので影響しない）。公開は遮断している。
 - 関数のロールの権限境界 `lazy-home-wake-function-boundary`（マネージドポリシー）
   - 関数のロールが持てる権限の上限。許すのは `/lazy-home/*` の `ssm:GetParameters` と、自分のロググループへの書き込みだけ。
   - `template.yaml` の関数に `PermissionsBoundary` として付ける。デプロイ用ロールからは変更できない。
 - デプロイ用 IAM ロール `github-actions-lazy-home-deploy`
   - 信頼ポリシー: `token.actions.githubusercontent.com:sub` が `repo:snoozers/lazy-home:ref:refs/heads/master` と完全一致（`StringEquals`）のときだけ引き受けられる。ほかのブランチ、PR、フォークからは引き受けられない。デプロイのジョブに GitHub の environment を付けると `sub` が `repo:snoozers/lazy-home:environment:<名前>` に変わって合わなくなるので、付けない。
-  - 権限: アプリのスタック（`lazy-home`）と SAM の成果物バケット、関数 `lazy-home-wake`、HTTP API、ロググループ `/aws/lambda/lazy-home-wake`、関数のロール `lazy-home-WakeFunctionRole-*` の操作に絞っている。関数のロールに付けられるマネージドポリシーは `AWSLambdaBasicExecutionRole` だけで、`iam:PassRole` は Lambda へ渡すときだけ。デプロイ用ロール自身は対象に入らないので、自分の権限は広げられない。
+  - 権限: アプリのスタック（`lazy-home`）、zip を置くバケットのオブジェクトの読み書き、関数 `lazy-home-wake`、HTTP API、ロググループ `/aws/lambda/lazy-home-wake`、関数のロール `lazy-home-WakeFunctionRole-*` の操作に絞っている。関数のロールに付けられるマネージドポリシーは `AWSLambdaBasicExecutionRole` だけで、`iam:PassRole` は Lambda へ渡すときだけ。デプロイ用ロール自身は対象に入らないので、自分の権限は広げられない。
   - 関数のロールを作る・ポリシーを付ける・権限境界を付ける操作は、そのロールに権限境界 `lazy-home-wake-function-boundary` が付いているときだけできる。権限境界を外す操作は持たない。そのため、関数のロールに強い権限を付けて関数のコードを差し替え、アカウントの権限を広げることはできない。
   - 関数を API Gateway を通さずに動かす操作（直接の実行、関数 URL の作成、API Gateway 以外への実行許可の追加）は明示的に禁止している。
 - 停止用 Lambda（`lazy-home-guard`、8 節）のロールの権限境界 `lazy-home-guard-function-boundary`
@@ -131,7 +133,7 @@ aws cloudformation deploy \
 
 `template.yaml` の変更が準備用スタックの変更（新しい権限や権限境界）に依存するときは、**先にこの節で準備用スタックを更新してから**、`template.yaml` の変更を master にマージする。逆にすると、master へのマージで動くデプロイが権限不足で失敗する。
 
-- 例: `deploy.yml` の `sam deploy` の `--tags project=lazy-home` は、デプロイ用ロールの `cloudformation:TagResource` / `UntagResource`（`CloudFormationAppStackTags`）に依存する。反映の順番は、0.1 節（ルート）→ この節（作業用ロール）→ master へのマージ。
+- 例: `deploy.yml` の `aws cloudformation deploy` の `--tags project=lazy-home` は、デプロイ用ロールの `cloudformation:TagResource` / `UntagResource`（`CloudFormationAppStackTags`）に依存する。反映の順番は、0.1 節（ルート）→ この節（作業用ロール）→ master へのマージ。
 
 ## 3. GitHub にロール ARN を登録する
 
@@ -259,6 +261,63 @@ aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name 
 リンクが切れたり、購読のメールの配信停止のリンクを開いたりして購読が消えたときは、8.1 の「アドレスを変えるとき」の 2. と 3. で作り直す（アドレスは同じでよい）。
 
 通知が実際に届くことは、8.5 で確かめる。
+
+## 7. template.yaml の変更を反映の前に確かめる
+
+`template.yaml` の変更を master にマージすると、そのまま本番に反映される。リソースを足す・消す・書き方を大きく変えるときは、マージの前に変更セットを作り、作り直しになるリソースが無いことを確かめる。とくに HTTP API（`WakeHttpApi`）が作り直しになると URL が変わり、AwakeSync から呼べなくなる。
+
+作業用ロール（0.3 の状態）で、確かめたい変更のあるブランチを手元に出し、リポジトリの直下で実行する。作業用ロールは変更セットを実行できないので、この節の操作で本番は変わらない。
+
+1. 自動停止中でないことを確かめる。止まっている間に反映すると、止めた状態（CloudFormation の外での変更）とテンプレートがずれる。止まっていたら、先に 8.3 で戻す。
+
+   ```bash
+   API_ID=$(aws cloudformation describe-stack-resource --region ap-northeast-1 --stack-name lazy-home \
+     --logical-resource-id WakeHttpApi --query "StackResourceDetail.PhysicalResourceId" --output text)
+   aws apigatewayv2 get-api --region ap-northeast-1 --api-id "$API_ID" --query "DisableExecuteApiEndpoint"
+   aws lambda get-function-concurrency --region ap-northeast-1 --function-name lazy-home-wake \
+     --query "ReservedConcurrentExecutions"
+   ```
+
+   1 つ目が `false`、2 つ目が `null`（または何も出ない）なら止まっていない。
+
+2. 変更セットを作る。Lambda のコードはまだ S3 に無いので、`Code` だけ仮の場所に置き換える（変更セットを作るだけなら、その場所に zip は要らない）。
+
+   ```bash
+   sed -E 's|^( +)Code: build/.*$|\1Code: {S3Bucket: change-set-review-only, S3Key: not-used}|' template.yaml > /tmp/lazy-home-review.yaml
+   aws cloudformation create-change-set --region ap-northeast-1 --stack-name lazy-home \
+     --change-set-name review --template-body file:///tmp/lazy-home-review.yaml \
+     --capabilities CAPABILITY_IAM --tags Key=project,Value=lazy-home --query "StackId" --output text
+   aws cloudformation wait change-set-create-complete --region ap-northeast-1 --stack-name lazy-home --change-set-name review
+   ```
+
+   最後のコマンドが何も出さずに終われば、変更セットができている。
+
+3. 中身を見る。
+
+   ```bash
+   aws cloudformation describe-change-set --region ap-northeast-1 --stack-name lazy-home --change-set-name review \
+     --query "Changes[].ResourceChange.[Action,LogicalResourceId,ResourceType,Replacement]" --output table
+   ```
+
+   次を満たせばよい。
+
+   - 4 列目が `True` の行が無い。意図して作り直すもの（8.1 のアドレスの変更など）は除く
+   - `Remove` と `Add` の行が、意図して消す・足すリソースだけである
+   - `WakeFunction` と `GuardFunction` は `Modify` で出る（`Code` を仮の場所に置き換えたため、いつも出る）
+
+   4 列目が `Conditional` の行は、作り直しになるかが、参照しているほかのリソース次第で決まるもの。次のコマンドで、その行の原因が関数などの ARN や ID の参照だけ（`Evaluation` が `Dynamic` で、`CausingEntity` が作り直しにならないリソースを指す）なら、値は変わらず、作り直しにならない。
+
+   ```bash
+   aws cloudformation describe-change-set --region ap-northeast-1 --stack-name lazy-home --change-set-name review \
+     --query "Changes[?ResourceChange.Replacement=='Conditional'].ResourceChange.{Id:LogicalResourceId,Details:Details[].[Target.Name,Evaluation,CausingEntity]}" --output json
+   ```
+
+4. 変更セットと一時ファイルを消す。
+
+   ```bash
+   aws cloudformation delete-change-set --region ap-northeast-1 --stack-name lazy-home --change-set-name review
+   rm /tmp/lazy-home-review.yaml
+   ```
 
 ## 8. 攻撃の検知と対処（自動停止）
 

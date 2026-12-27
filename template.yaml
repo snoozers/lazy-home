@@ -1,15 +1,39 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Transform: AWS::Serverless-2016-10-31
 Description: >-
   lazy-home 起床 API（POST /wake）。AwakeSync のアラームから呼ばれ、SwitchBot のシーンでカーテンを開ける。
   あわせて、API へのリクエストの急増を検知して通知し、自動で止める仕組み（仕様は「8. 攻撃の検知と対処」）を置く。
   仕様は docs/requirements.md「7. 起床 API（A-2）の仕様」。秘密は SSM Parameter Store（/lazy-home/*）に置き、このテンプレートには書かない。
 
+# 以前は SAM（AWS::Serverless-2016-10-31）で書いていた。WakeFunctionRole・WakeFunctionWakePermission・GuardFunctionRole・
+# GuardFunctionAlertPermission・GuardFunctionAlert・WakeHttpApiApiGatewayDefaultStage は SAM が付けた論理 ID で、変えるとリソースが作り直しになる。
+# とくに WakeHttpApi を作り直すと URL が変わり、関数のロールは名前（スタック名-論理 ID-*）でデプロイ用ロールの権限の範囲が決まっている。
 Resources:
-  # 呼び出し制限: 合言葉の総当たりと費用の暴走を防ぐため、毎秒1回・バースト5回に絞る（仕様 7.1）。
+  # ルートと統合は Body（OpenAPI）で定義する。AWS::ApiGatewayV2::Route / Integration に分けると、いまのルートと衝突する。
   WakeHttpApi:
-    Type: AWS::Serverless::HttpApi
+    Type: AWS::ApiGatewayV2::Api
     Properties:
+      Body:
+        openapi: 3.0.1
+        info:
+          title: !Ref AWS::StackName
+          version: "1.0"
+        paths:
+          /wake:
+            post:
+              responses: {}
+              x-amazon-apigateway-integration:
+                type: aws_proxy
+                httpMethod: POST
+                payloadFormatVersion: "2.0"
+                uri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WakeFunction.Arn}/invocations
+
+  # 呼び出し制限: 合言葉の総当たりと費用の暴走を防ぐため、毎秒1回・バースト5回に絞る（仕様 7.1）。
+  WakeHttpApiApiGatewayDefaultStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref WakeHttpApi
+      StageName: $default
+      AutoDeploy: true
       DefaultRouteSettings:
         ThrottlingRateLimit: 1
         ThrottlingBurstLimit: 5
@@ -21,12 +45,12 @@ Resources:
       RetentionInDays: 7
 
   WakeFunction:
-    Type: AWS::Serverless::Function
-    Metadata:
-      BuildMethod: go1.x
+    Type: AWS::Lambda::Function
     Properties:
       FunctionName: lazy-home-wake
-      CodeUri: cmd/wake/
+      # .github/scripts/build-functions.sh が作るフォルダ。aws cloudformation package が zip にして S3 に置き、S3 の場所に書き換える。
+      Code: build/wake
+      Role: !GetAtt WakeFunctionRole.Arn
       Handler: bootstrap
       Runtime: provided.al2023
       Architectures:
@@ -36,25 +60,44 @@ Resources:
       Timeout: 25
       LoggingConfig:
         LogGroup: !Ref WakeLogGroup
+
+  WakeFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       # 関数のロールが持てる権限の上限。infra/bootstrap.yaml の WakeFunctionBoundary で作る。
       # デプロイ用ロールはこれが付いたロールにしかポリシーを付けられないので、外したり変えたりするとデプロイが失敗する。
       PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-wake-function-boundary
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action: ssm:GetParameters
-              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/*
-      Events:
-        Wake:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref WakeHttpApi
-            Method: POST
-            Path: /wake
+        # 名前と、Version を書いていないこと（中身の変更にしないため）は、SAM が作っていたものに合わせている。
+        - PolicyName: WakeFunctionRolePolicy0
+          PolicyDocument:
+            Statement:
+              - Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/*
+
+  WakeFunctionWakePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WakeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WakeHttpApi}/*/POST/wake
 
   # ---- 攻撃の検知と対処（仕様は docs/requirements.md「8. 攻撃の検知と対処」）----
 
-  # 通知先。購読はメール（AlertEmail）と停止用 Lambda（GuardFunction の Events）で、どちらもこのスタックで管理する。
+  # 通知先。購読はメール（AlertEmail）と停止用 Lambda（GuardFunctionAlert）で、どちらもこのスタックで管理する。
   # 中身はアラームの名前と閾値だけで秘密を含まないため、KMS での暗号化はしない
   # （AWS 管理キーは CloudWatch から使えず、カスタマー管理キーは月 1 USD かかる）。
   AlertTopic:
@@ -160,12 +203,11 @@ Resources:
 
   # トピックに届いたものを LINE に送り、停止のアラームなら起床 API を止める（仕様 8.3）。
   GuardFunction:
-    Type: AWS::Serverless::Function
-    Metadata:
-      BuildMethod: go1.x
+    Type: AWS::Lambda::Function
     Properties:
       FunctionName: lazy-home-guard
-      CodeUri: cmd/guard/
+      Code: build/guard
+      Role: !GetAtt GuardFunctionRole.Arn
       Handler: bootstrap
       Runtime: provided.al2023
       Architectures:
@@ -180,25 +222,52 @@ Resources:
           WAKE_FUNCTION_NAME: !Ref WakeFunction
           WAKE_API_ID: !Ref WakeHttpApi
           STOP_ALARM_NAME: !Ref ApiRequestsStopAlarm
+
+  GuardFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       # 関数のロールが持てる権限の上限。infra/bootstrap.yaml の GuardFunctionBoundary で作る。
       PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-guard-function-boundary
       Policies:
-        - Statement:
-            # 合言葉や SwitchBot の秘密は読ませない。
-            - Effect: Allow
-              Action: ssm:GetParameters
-              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/line/*
-            - Effect: Allow
-              Action: lambda:PutFunctionConcurrency
-              Resource: !GetAtt WakeFunction.Arn
-            - Effect: Allow
-              Action: apigateway:PATCH
-              Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${WakeHttpApi}
-      Events:
-        Alert:
-          Type: SNS
-          Properties:
-            Topic: !Ref AlertTopic
+        - PolicyName: GuardFunctionRolePolicy0
+          PolicyDocument:
+            Statement:
+              # 合言葉や SwitchBot の秘密は読ませない。
+              - Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/line/*
+              - Effect: Allow
+                Action: lambda:PutFunctionConcurrency
+                Resource: !GetAtt WakeFunction.Arn
+              - Effect: Allow
+                Action: apigateway:PATCH
+                Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${WakeHttpApi}
+
+  GuardFunctionAlertPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref GuardFunction
+      Principal: sns.amazonaws.com
+      SourceArn: !Ref AlertTopic
+
+  GuardFunctionAlert:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: lambda
+      Endpoint: !GetAtt GuardFunction.Arn
 
 Outputs:
   WakeUrl:

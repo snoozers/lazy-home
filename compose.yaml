@@ -13,6 +13,16 @@ services:
       - go-build-cache:/root/.cache/go-build
       - golangci-lint-cache:/root/.cache/golangci-lint
 
+  # cfn-lint 専用（make cfn-lint）。CI からも同じものを呼ぶ。読むだけなので、書き込みとネットワークは使わせない。
+  cfn-lint:
+    build:
+      context: tools/cfn-lint
+    image: lazy-home-cfn-lint:local
+    working_dir: /workspace
+    network_mode: none
+    volumes:
+      - .:/workspace:ro
+
 volumes:
   go-mod-cache:
   go-build-cache:
