@@ -20,6 +20,8 @@ ask = [
   "Bash(rm -r:*)",
   "Bash(git push --force:*)",
   "Bash(sam deploy:*)",
+  "Bash(aws cloudformation deploy:*)",
+  "Bash(aws cloudformation execute-change-set:*)",
   "Bash(aws s3 rm:*)",
 ]
 
