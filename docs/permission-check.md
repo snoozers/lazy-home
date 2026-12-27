@@ -20,7 +20,15 @@ make permcheck-schemas  # リソーススキーマを AWS の公開サイトか�
 | CI の `permcheck` ジョブ | すべての PR（関係するファイルが変わっていなければ、検証せずに成功） | 失敗する |
 | `permission-cleanup.yml` | `template.yaml` のデプロイの成功後と、`infra/bootstrap.yaml` のマージ後 | 権限を消す PR を作る（4 節） |
 
-pre-commit は、git の設定 `core.hooksPath` が `.githooks` のときだけ動く。Claude のセッションでは、開始時に `.claude/settings.json` のフックが設定する。Claude を使わずにコミットするなら、一度だけ `git config core.hooksPath .githooks` を実行する。
+pre-commit は、git の設定 `core.hooksPath` が `.githooks` のときだけ動く。設定する方法は、コミットする場所で違う。
+
+| 場所 | 設定する方法 |
+|---|---|
+| 手元の Claude | セッションの開始時に `.claude/settings.json` のフックが設定する（操作は要らない） |
+| クラウドの Claude | クラウド環境の設定の「Setup script」に `git config --global core.hooksPath .githooks` を書く（環境ごとに一度だけ） |
+| Claude を使わない | クローンごとに一度だけ `git config core.hooksPath .githooks` を実行する |
+
+クラウドで別の方法が要るのは、プロジェクトのスレッドと、複数のリポジトリを付けたセッションでは、リポジトリの `.claude/settings.json` のフックと権限の設定（`--no-verify` の禁止も）が読まれないため。環境を作り直したら Setup script も書き直す。有効かどうかは `git config --get core.hooksPath` で確かめる（`.githooks` と出る）。
 
 ## 2. 何と何を比べるか
 
