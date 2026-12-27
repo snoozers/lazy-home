@@ -5,7 +5,7 @@ DEV := $(COMPOSE) run --rm --build dev
 # make audit で引き受ける監査用ロールのプロファイル（docs/security-checks.md）。
 AUDIT_PROFILE ?= lazy-home-audit
 
-.PHONY: test lint fmt shell audit
+.PHONY: test lint cfn-lint fmt shell audit
 
 ## test: 全パッケージのテスト（レースディテクタとカバレッジ付き）
 test:
@@ -14,6 +14,11 @@ test:
 ## lint: go vet と golangci-lint（gofmt / goimports の整形チェックを含む）
 lint:
 	$(DEV) sh -c 'go vet ./... && golangci-lint run ./...'
+
+## cfn-lint: CloudFormation のテンプレートの検査（CI も同じコマンドを呼ぶ）
+# W3002（aws cloudformation package が要るローカルのパス）は、template.yaml の Code で意図して使っているので無視する。
+cfn-lint:
+	$(COMPOSE) run --rm --build cfn-lint --regions ap-northeast-1 --ignore-checks W3002 -- template.yaml infra/*.yaml
 
 ## fmt: gofmt / goimports で整形する
 fmt:

@@ -31,6 +31,10 @@ Parameters:
     Type: String
     Default: lazy-home-
     Description: アプリのスタックが作る CloudWatch アラームの名前の接頭辞（動作確認でアラームの状態を変える対象）
+  ArtifactBucketPrefix:
+    Type: String
+    Default: lazy-home-artifacts
+    Description: Lambda の zip を置く S3 バケットの名前の接頭辞（infra/bootstrap.yaml の ArtifactBucketPrefix と合わせる）
   GitHubRepository:
     Type: String
     Default: snoozers/lazy-home
@@ -43,7 +47,7 @@ Parameters:
 Resources:
   # 準備用スタック（infra/bootstrap.yaml）の更新と、SSM の秘密の登録に使うロール。
   # 権限は以前の「作業用ユーザーに付ける一時ポリシー」と同じ。作れる・変えられる IAM の対象は、
-  # OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけで、このロール自身とこのスタックは対象に入らない。
+  # OIDC プロバイダ、デプロイ用ロール、関数のロールの権限境界だけで（ほかに Lambda の zip を置く S3 バケット）、このロール自身とこのスタックは対象に入らない。
   OperatorRole:
     Type: AWS::IAM::Role
     Properties:
@@ -105,6 +109,19 @@ Resources:
                   - cloudformation:DescribeStacks
                   - cloudformation:DescribeStackResource
                 Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
+              # template.yaml の変更を反映する前に、変更セットを作って中身を確かめる（手順書の 7 節）。
+              # 変更セットを実行する権限（ExecuteChangeSet）は与えないので、アプリのスタックは変えられない。
+              # タグ付きの変更セットに要る TagResource / UntagResource のうち、変更セットの分は BootstrapStackTags にある。
+              - Sid: AppStackReviewChangeSet
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                  - cloudformation:DescribeChangeSet
+                  - cloudformation:DeleteChangeSet
+                  - cloudformation:GetTemplate
+                  - cloudformation:TagResource
+                  - cloudformation:UntagResource
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
               - Sid: CloudFormationRead
                 Effect: Allow
                 Action:
@@ -158,11 +175,50 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-wake-function-boundary
                   - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/lazy-home-guard-function-boundary
+              # 準備用スタックの ArtifactBucket。CloudFormation の公開スキーマの AWS::S3::Bucket の handlers のうち、
+              # read は全部、create / update は使っているプロパティ（暗号化・公開の遮断・ライフサイクル・タグ）の分だけを許す。
+              # 中のオブジェクトの読み書きは許さない。
+              - Sid: ArtifactBucket
+                Effect: Allow
+                Action:
+                  - s3:CreateBucket
+                  - s3:DeleteBucket
+                  - s3:PutBucketPublicAccessBlock
+                  - s3:PutBucketTagging
+                  - s3:PutEncryptionConfiguration
+                  - s3:PutLifecycleConfiguration
+                  - s3:TagResource
+                  - s3:UntagResource
+                  - s3:GetAccelerateConfiguration
+                  - s3:GetAnalyticsConfiguration
+                  - s3:GetBucketAbac
+                  - s3:GetBucketCORS
+                  - s3:GetBucketDefaultStorageClass
+                  - s3:GetBucketLogging
+                  - s3:GetBucketMetadataTableConfiguration
+                  - s3:GetBucketNotification
+                  - s3:GetBucketObjectLockConfiguration
+                  - s3:GetBucketOwnershipControls
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:GetBucketTagging
+                  - s3:GetBucketVersioning
+                  - s3:GetBucketWebsite
+                  - s3:GetEncryptionConfiguration
+                  - s3:GetIntelligentTieringConfiguration
+                  - s3:GetInventoryConfiguration
+                  - s3:GetLifecycleConfiguration
+                  - s3:GetMetricsConfiguration
+                  - s3:GetReplicationConfiguration
+                  - s3:ListBucket
+                  - s3:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:s3:::${ArtifactBucketPrefix}-${AWS::AccountId}
               - Sid: LazyHomeParameters
                 Effect: Allow
                 Action:
                   - ssm:PutParameter
                   - ssm:GetParameter
+                  # 変更セットを作るとき、CloudFormation が AlertEmail の動的参照（{{resolve:ssm:...}}）を呼び出し元の権限で読む場合に備える。
+                  - ssm:GetParameters
                   - ssm:AddTagsToResource
                 Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/lazy-home/*
               # ---- 攻撃の検知と対処（docs/requirements.md「8. 攻撃の検知と対処」、手順は docs/deploy-setup.md）----
@@ -369,6 +425,34 @@ Resources:
                   - cloudwatch:DescribeAlarms
                   - cloudwatch:ListTagsForResource
                 Resource: "*"
+              # 準備用スタックの ArtifactBucket のドリフト検出で使う。設定だけを読み、オブジェクトの中身（GetObject）は読まない。
+              # CloudFormation の公開スキーマの AWS::S3::Bucket の handlers.read.permissions に合わせた。
+              - Sid: ReadArtifactBucketSettings
+                Effect: Allow
+                Action:
+                  - s3:GetAccelerateConfiguration
+                  - s3:GetAnalyticsConfiguration
+                  - s3:GetBucketAbac
+                  - s3:GetBucketCORS
+                  - s3:GetBucketDefaultStorageClass
+                  - s3:GetBucketLogging
+                  - s3:GetBucketMetadataTableConfiguration
+                  - s3:GetBucketNotification
+                  - s3:GetBucketObjectLockConfiguration
+                  - s3:GetBucketOwnershipControls
+                  - s3:GetBucketPublicAccessBlock
+                  - s3:GetBucketTagging
+                  - s3:GetBucketVersioning
+                  - s3:GetBucketWebsite
+                  - s3:GetEncryptionConfiguration
+                  - s3:GetIntelligentTieringConfiguration
+                  - s3:GetInventoryConfiguration
+                  - s3:GetLifecycleConfiguration
+                  - s3:GetMetricsConfiguration
+                  - s3:GetReplicationConfiguration
+                  - s3:ListBucket
+                  - s3:ListTagsForResource
+                Resource: !Sub arn:${AWS::Partition}:s3:::${ArtifactBucketPrefix}-${AWS::AccountId}
               # 上の許可では読めないが、AWS 側でポリシーの意味が変わっても秘密が読めないように明示的に拒否する。
               - Sid: DenyLazyHomeParameterValues
                 Effect: Deny

@@ -2,7 +2,7 @@
 # 脆弱性の修正（security updates）はリポジトリの設定で有効にしてあり、このファイルの有無に関係なく PR が来る。
 # PR をマージする（ルールセットで CI の成功が必須）ことが承認で、go.mod が変わればそのまま deploy.yml で反映される。
 #
-# Dependabot が追えないもの（Go 本体、Dockerfile のベースイメージ、golangci-lint、SAM CLI、
+# Dependabot が追えないもの（Go 本体、Dockerfile のベースイメージ、golangci-lint、
 # security.yml の checkov / zizmor / govulncheck）は docs/security-checks.md の手順で手で上げる。
 version: 2
 updates:
@@ -21,6 +21,37 @@ updates:
       aws-sdk:
         patterns:
           - "github.com/aws/*"
+    commit-message:
+      prefix: chore
+
+  # cfn-lint 専用のコンテナ（tools/cfn-lint）のベースイメージ。ログインの要らない公開イメージなので追える。
+  # リポジトリ直下の Dockerfile（dhi.io）は認証が要るので対象にしない。
+  - package-ecosystem: docker
+    directory: /tools/cfn-lint
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+
+  # cfn-lint 本体と依存（requirements.in から作ったハッシュ付きの requirements.txt）。
+  - package-ecosystem: pip
+    directory: /tools/cfn-lint
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    cooldown:
+      default-days: 7
+    groups:
+      cfn-lint:
+        patterns:
+          - "*"
     commit-message:
       prefix: chore
 

@@ -25,7 +25,7 @@ AwakeSync ──POST /wake──▶ API Gateway (HTTP API) ──▶ Lambda lazy
 ```
 
 - 秘密（合言葉、SwitchBot・LINE のトークン）は SSM Parameter Store に置き、リポジトリと CI には置きません。
-- リソースはすべて `template.yaml`（AWS SAM）で定義し、リージョンは ap-northeast-1 です。
+- リソースはすべて `template.yaml`（AWS CloudFormation）で定義し、リージョンは ap-northeast-1 です。
 
 ## layout
 | パス | 中身 |
@@ -34,19 +34,21 @@ AwakeSync ──POST /wake──▶ API Gateway (HTTP API) ──▶ Lambda lazy
 | `cmd/guard` | 攻撃を検知したときの通知・停止用 Lambda |
 | `cmd/audit` | AWS アカウントの設定を読み取りだけで確かめる監査プログラム（Lambda ではない） |
 | `internal/` | 設定の読み込み（SSM）、SwitchBot・LINE のクライアント |
-| `template.yaml` | アプリのリソース（SAM） |
-| `infra/` | デプロイ用ロールと作業用ロールのテンプレート（手動でデプロイ） |
+| `template.yaml` | アプリのリソース（CloudFormation） |
+| `infra/` | デプロイ用ロール、作業用ロール、Lambda の zip の置き場のテンプレート（手動でデプロイ） |
+| `tools/cfn-lint` | テンプレートの検査（cfn-lint）用のコンテナ |
 | `docs/` | 要件定義、デプロイの準備、セキュリティチェック |
 
 ## development
 Go のコマンドは開発用コンテナ（`compose.yaml`）の中で動かすので、手元に Go は要りません。Docker だけ用意してください。
 
 ```bash
-make test   # テスト（レースディテクタとカバレッジ付き）
-make lint   # go vet と golangci-lint
-make fmt    # 整形
-make shell  # 開発用コンテナのシェル
-make audit  # AWS の設定チェックを詳細付きで実行（先に aws login）
+make test     # テスト（レースディテクタとカバレッジ付き）
+make lint     # go vet と golangci-lint
+make fmt      # 整形
+make cfn-lint # CloudFormation のテンプレートの検査（cfn-lint。CI も同じコマンド）
+make shell    # 開発用コンテナのシェル
+make audit    # AWS の設定チェックを詳細付きで実行（先に aws login）
 ```
 
 ## deploy

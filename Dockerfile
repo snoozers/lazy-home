@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# 開発用コンテナ。入れるのは Go と golangci-lint だけ（SAM CLI は入れない）。
+# 開発用コンテナ。入れるのは Go と golangci-lint だけ（cfn-lint は専用のコンテナ tools/cfn-lint で動かす）。
 # Mac に Go を直接入れず、make test / make lint からこのコンテナを呼ぶ。
 
 # ベースは Docker Hardened Images の Go（-dev 系）。タグは読みやすさのため、実体は digest で固定する。

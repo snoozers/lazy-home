@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   lazy-home のデプロイの準備（一度だけ手動でデプロイする）。GitHub Actions 用の OIDC プロバイダと、
-  アプリのスタック（template.yaml）をデプロイする IAM ロールを作る。
+  アプリのスタック（template.yaml）をデプロイする IAM ロール、Lambda の zip を置く S3 バケットを作る。
   このスタックはデプロイ用ロール自身を含むため、GitHub Actions からはデプロイしない（ロールに自分の権限を広げさせない）。
   手順は docs/deploy-setup.md。
 
@@ -38,6 +38,10 @@ Parameters:
     Type: String
     Default: /lazy-home/alert/email
     Description: 通知先のメールアドレスを置く SSM パラメータ名（template.yaml の AlertEmail の動的参照と合わせる）
+  ArtifactBucketPrefix:
+    Type: String
+    Default: lazy-home-artifacts
+    Description: Lambda の zip を置く S3 バケットの名前の接頭辞（後ろにアカウント ID が付く。deploy.yml と infra/iam-roles.yaml と合わせる）
 
 Resources:
   # 関数のロールの権限境界。関数のロールが持てる権限の上限で、ロールにどんなポリシーを付けても、これを超えた操作はできない。
@@ -100,6 +104,32 @@ Resources:
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}
               - !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${GuardFunctionName}:*
 
+  # Lambda の zip の置き場。deploy.yml の aws cloudformation package が、中身のハッシュを名前にして置く。
+  # Lambda はデプロイのときにコードを写し取るので、動いている関数はこのバケットに依存しない。
+  # 消したあとに要るのは、デプロイが失敗して前のコードに戻す（ロールバック）ときだけ。前のデプロイの zip が残っているよう、長めの 180 日で消す。
+  # 180 日以上あけたデプロイが失敗すると、前の zip が無くてロールバックも失敗しうる（UPDATE_ROLLBACK_FAILED）。
+  # 名前は世界で一意にするためアカウント ID を付ける。中身は公開リポジトリのコードのビルドだけで、秘密は含まない。
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${ArtifactBucketPrefix}-${AWS::AccountId}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-artifacts
+            Status: Enabled
+            ExpirationInDays: 180
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+
   GitHubOidcProvider:
     Type: AWS::IAM::OIDCProvider
     Properties:
@@ -160,14 +190,8 @@ Resources:
                   - cloudformation:ExecuteChangeSet
                   - cloudformation:DeleteChangeSet
                   - cloudformation:ListChangeSets
-                Resource:
-                  - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
-                  - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default/*
-              - Sid: CloudFormationSamTransform
-                Effect: Allow
-                Action: cloudformation:CreateChangeSet
-                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31
-              # deploy.yml の sam deploy は、費用の集計用タグ（project=lazy-home）をスタックに付ける。
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
+              # deploy.yml の aws cloudformation deploy は、費用の集計用タグ（project=lazy-home）をスタックに付ける。
               # タグ付きの変更セットを作ると cloudformation:TagResource / UntagResource も確かめられる（サービス認可リファレンスの CreateChangeSet）。
               # 変更セットの ARN にはスタック名が入らないので、変更セットはスタック名では絞れない。
               - Sid: CloudFormationAppStackTags
@@ -184,23 +208,20 @@ Resources:
                   - cloudformation:ValidateTemplate
                   - cloudformation:GetTemplateSummary
                 Resource: "*"
-              - Sid: SamArtifactBucket
+              # aws cloudformation package は、同じ中身の zip が無いかを確かめて（HeadObject = s3:GetObject）から置く。
+              # Lambda のコードは CloudFormation がこのロールの権限で読む（s3:GetObject）。バケットの設定は変えさせない。
+              - Sid: ArtifactObjects
                 Effect: Allow
                 Action:
-                  - s3:CreateBucket
-                  - s3:GetBucket*
-                  - s3:PutBucket*
-                  - s3:GetEncryptionConfiguration
-                  - s3:PutEncryptionConfiguration
-                  - s3:GetLifecycleConfiguration
-                  - s3:PutLifecycleConfiguration
-                  - s3:ListBucket
                   - s3:GetObject
                   - s3:PutObject
-                  - s3:PutObjectTagging
-                Resource:
-                  - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-samclisourcebucket-*
-                  - !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-samclisourcebucket-*/*
+                Resource: !Sub ${ArtifactBucket.Arn}/*
+              # SAM から移すときだけ要る。移行後の最初のデプロイが途中で失敗すると、CloudFormation は SAM のバケットにある前の zip を
+              # このロールの権限で読んで元に戻す。読めないとロールバックも失敗する。SAM の管理スタックを片付けるときに、この文を消す。
+              - Sid: SamArtifactObjectsForRollback
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::aws-sam-cli-managed-default-samclisourcebucket-*/*
               - Sid: WakeFunction
                 Effect: Allow
                 Action: lambda:*
@@ -227,7 +248,7 @@ Resources:
                 Condition:
                   StringNotEquals:
                     lambda:Principal: apigateway.amazonaws.com
-              # SAM は HTTP API とステージに httpapi:createdBy タグを自動で付けるため、作成時に apigateway:TagResource が要る。
+              # スタックのタグ（project=lazy-home）が HTTP API とステージにも付くため、apigateway:TagResource / UntagResource が要る。
               # cfn-lint はこの操作を知らず W3037 を出すので、DeployRole の Metadata で W3037 だけ無視している。
               - Sid: WakeHttpApi
                 Effect: Allow
@@ -448,6 +469,9 @@ Resources:
                 Resource: "*"
 
 Outputs:
+  ArtifactBucketName:
+    Description: Lambda の zip を置く S3 バケット（deploy.yml が組み立てる名前と一致すること）
+    Value: !Ref ArtifactBucket
   WakeFunctionBoundaryArn:
     Description: 関数のロールの権限境界（template.yaml の PermissionsBoundary と一致すること）
     Value: !Ref WakeFunctionBoundary

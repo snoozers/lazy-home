@@ -1,0 +1,3 @@
+# requirements.txt（ハッシュ付き）の元。ふだんの更新は Dependabot が行う。手で作り直すとき:
+#   pip-compile --generate-hashes --strip-extras --output-file=requirements.txt requirements.in
+cfn-lint==1.64.0
