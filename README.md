@@ -63,3 +63,4 @@ master に push すると、Go やテンプレートが変わったときだけ 
 ## Third-party notices
 - `.claude/rules/` 配下の規約ファイルは [ECC](https://github.com/affaan-m/ECC)（Copyright (c) 2026 Affaan Mustafa）から複製したもので、MIT License の下で利用しています。ライセンス全文は [.claude/rules/LICENSE](./.claude/rules/LICENSE) を参照してください。
 - 開発には [claude-code-harness](https://github.com/Chachamaru127/claude-code-harness)（MIT License, Copyright (c) 2024-2025 Manus AI & Chachamaru）を Claude Code プラグインとして利用しています。リポジトリにはそのコードを含んでいません。
+<!-- B-6 の確認用。マージしない -->
